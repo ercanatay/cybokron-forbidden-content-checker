@@ -6,6 +6,7 @@ namespace ForbiddenChecker\Tests;
 
 use ForbiddenChecker\Domain\Scan\TagService;
 use ForbiddenChecker\Infrastructure\Db\Database;
+use ForbiddenChecker\Infrastructure\Security\ReportSigner;
 
 /**
  * Exercises the front controller over HTTP with a temporary database.
@@ -91,6 +92,15 @@ final class HttpApiTest extends TestCase
         $events = (new Database($dbPath))->pdo()->query('SELECT DISTINCT event FROM audit_logs')->fetchAll(\PDO::FETCH_COLUMN);
         $expected = ['scan.created', 'scan.cancelled', 'domain_policy.created', 'domain_policy.deleted', 'suppression_rule.created', 'suppression_rule.toggled'];
         $this->assertSame([], array_values(array_diff($expected, $events)), 'Changes must be recorded.');
+
+        // Everybody can get the certificate, but only a report creates the key.
+        $this->assertSame(404, $this->request('GET', '/api/v1/reports/certificate')['status']);
+        $keyFile = $this->tmpDir() . '/keys/report-signing.pem';
+        $certificate = (new ReportSigner($keyFile))->certificateOrCreate();
+        chmod($keyFile, 0644);
+        $this->assertSame([200, $certificate], array_values(array_intersect_key($this->request('GET', '/api/v1/reports/certificate'), ['status' => 1, 'body' => 1])));
+        clearstatcache();
+        $this->assertSame([0700, 0600], [fileperms(dirname($keyFile)) & 0777, fileperms($keyFile) & 0777]);
 
         // Limits are named; an oversized body is not even parsed.
         foreach ([['sync' => true, 'field' => 'syncChecks', 'count' => 51], ['sync' => false, 'field' => 'targets', 'count' => 1001]] as $case) {

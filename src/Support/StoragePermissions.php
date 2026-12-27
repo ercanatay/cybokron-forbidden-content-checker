@@ -25,7 +25,7 @@ final class StoragePermissions
     public static function tighten(string $storageDir, string $dbPath, string $logFile): void
     {
         $denied = self::isShared($dbPath) ? 0007 : 0077;
-        foreach ([$storageDir, $storageDir . '/logs', $storageDir . '/reports', $storageDir . '/backups', $dbPath, $dbPath . '-wal', $dbPath . '-shm', $logFile] as $path) {
+        foreach ([$storageDir, $storageDir . '/logs', $storageDir . '/reports', $storageDir . '/backups', dirname($dbPath) . '/keys', dirname($dbPath) . '/keys/report-signing.pem', $dbPath, $dbPath . '-wal', $dbPath . '-shm', $logFile] as $path) {
             $mode = @fileperms($path);
             if ($mode !== false && ($mode & $denied) !== 0) {
                 // Fails for files of another user, which is no reason to stop.

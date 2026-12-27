@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Infrastructure\Export;
 
+use ForbiddenChecker\Infrastructure\Security\ReportSigner;
 use PDO;
 use ZipArchive;
 
@@ -12,7 +13,7 @@ final class ReportExporter
     public function __construct(
         private readonly PDO $pdo,
         private readonly string $reportDir,
-        private readonly string $appSecret
+        private readonly ReportSigner $signer
     ) {
     }
 
@@ -115,7 +116,7 @@ final class ReportExporter
     private function toJson(int $scanJobId, array $data): array
     {
         $path = $this->reportDir . '/scan-' . $scanJobId . '.json';
-        file_put_contents($path, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        file_put_contents($path, $this->json($data));
 
         return ['path' => $path, 'mime' => 'application/json; charset=utf-8', 'name' => 'scan-' . $scanJobId . '.json'];
     }
@@ -197,7 +198,6 @@ final class ReportExporter
         $path = $this->reportDir . '/scan-' . $scanJobId . '.pdf';
 
         $summary = [
-            'scan_job_id' => $scanJobId,
             'status' => $data['job']['status'] ?? 'unknown',
             'targets' => (int) ($data['job']['target_count'] ?? 0),
             'finished_at' => $data['job']['finished_at'] ?? null,
@@ -206,27 +206,38 @@ final class ReportExporter
         ];
 
         $suppressed = count($data['suppressed']);
-        if ($suppressed > 0) {
-            $summary['suppressed_rows'] = $suppressed;
-        }
 
-        $signature = hash_hmac('sha256', json_encode($summary, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $this->appSecret);
-
+        // The page shows the summary; the attachment has everything, in any script. Both are signed.
+        $findings = $this->json($data);
+        $time = time();
         $lines = [
             'Cybokron Forbidden Content Checker v3 - Signed Report',
             'Scan Job ID: ' . $scanJobId,
-            'Status: ' . ($summary['status'] ?? 'unknown'),
-            'Targets: ' . (string) $summary['targets'],
-            'Match Rows: ' . (string) $summary['match_rows'],
+            'Status: ' . $summary['status'],
+            'Targets: ' . $summary['targets'],
+            'Match Rows: ' . $summary['match_rows'],
             ...($suppressed > 0 ? ['Hidden by suppression rules: ' . $suppressed] : []),
-            'Generated: ' . gmdate('c'),
-            'Signature (HMAC-SHA256): ' . $signature,
+            'Finished (UTC): ' . ($summary['finished_at'] ?? '-'),
+            'Generated: ' . gmdate('c', $time),
+            '',
+            'Only the text of links was checked, not the text of pages, scripts or images.',
+            '',
+            'All findings are in the attached file scan-' . $scanJobId . '.json. Its SHA-256:',
+            hash('sha256', $findings),
+            'This document is signed. SHA-256 fingerprint of the certificate:',
+            ReportSigner::fingerprint($this->signer->certificateOrCreate()),
+            'Check it with a PDF reader that supports signatures, or with bin/verify-report.php.',
         ];
 
-        $pdf = $this->minimalPdf($lines);
-        file_put_contents($path, $pdf);
+        file_put_contents($path, SignedPdf::create($lines, 'scan-' . $scanJobId . '.json', $findings, $this->signer, $time));
 
         return ['path' => $path, 'mime' => 'application/pdf', 'name' => 'scan-' . $scanJobId . '.pdf'];
+    }
+
+    /** @param array<string, mixed> $data */
+    private function json(array $data): string
+    {
+        return json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -277,47 +288,5 @@ final class ReportExporter
         }
 
         return $name;
-    }
-
-    /**
-     * @param array<int, string> $lines
-     */
-    private function minimalPdf(array $lines): string
-    {
-        $text = "BT\n/F1 12 Tf\n50 780 Td\n";
-        foreach ($lines as $i => $line) {
-            $safe = str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $line);
-            if ($i > 0) {
-                $text .= "0 -18 Td\n";
-            }
-            $text .= '(' . $safe . ") Tj\n";
-        }
-        $text .= "ET";
-
-        $objects = [];
-        $objects[] = '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj';
-        $objects[] = '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj';
-        $objects[] = '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj';
-        $objects[] = "4 0 obj << /Length " . strlen($text) . " >> stream\n" . $text . "\nendstream endobj";
-        $objects[] = '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj';
-
-        $pdf = "%PDF-1.4\n";
-        $offsets = [0];
-        foreach ($objects as $obj) {
-            $offsets[] = strlen($pdf);
-            $pdf .= $obj . "\n";
-        }
-
-        $xrefOffset = strlen($pdf);
-        $pdf .= "xref\n0 " . (count($objects) + 1) . "\n";
-        $pdf .= "0000000000 65535 f \n";
-        for ($i = 1; $i <= count($objects); $i++) {
-            $pdf .= sprintf('%010d 00000 n ', $offsets[$i]) . "\n";
-        }
-
-        $pdf .= "trailer << /Size " . (count($objects) + 1) . " /Root 1 0 R >>\n";
-        $pdf .= "startxref\n" . $xrefOffset . "\n%%EOF";
-
-        return $pdf;
     }
 }

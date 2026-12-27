@@ -11,6 +11,27 @@ use ForbiddenChecker\Support\Utils;
 
 final class ReportController extends ApiController
 {
+    /** Public: whoever receives a report needs it, and it contains nothing secret. */
+    public function certificate(Request $request): void
+    {
+        $locale = $this->app->translator()->resolveLocale($request, null);
+        if (!$this->checkAnonymousRateLimit($request, $locale)) {
+            return;
+        }
+
+        // Creating the key is left to the first report; it is too much work for a visitor to cause.
+        $certificate = $this->app->reportSigner()->certificate();
+        if ($certificate === null) {
+            Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+
+        header('Cache-Control: no-store');
+        header('Content-Type: application/x-pem-file');
+        header('Content-Disposition: attachment; filename="report-certificate.pem"');
+        echo $certificate;
+    }
+
     /**
      * @param array<string, string> $params
      */

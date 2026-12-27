@@ -88,6 +88,7 @@ function fcc_bootstrap(): array
     $router->add('GET', '/api/v1/analytics/trends', [$scan, 'trends']);
 
     $router->add('GET', '/api/v1/reports/{id}.{format}', [$report, 'download']);
+    $router->add('GET', '/api/v1/reports/certificate', [$report, 'certificate']);
 
     $router->add('GET', '/api/v1/domain-policies', [$configController, 'listDomainPolicies']);
     $router->add('POST', '/api/v1/domain-policies', [$configController, 'upsertDomainPolicy']);

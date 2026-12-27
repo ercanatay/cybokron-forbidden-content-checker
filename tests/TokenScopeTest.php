@@ -37,6 +37,7 @@ final class TokenScopeTest extends TestCase
         'POST /api/v1/scans/{id}/cancel' => 'scan:write',
         'GET /api/v1/analytics/trends' => 'scan:read',
         'GET /api/v1/reports/{id}.{format}' => 'report:read',
+        'GET /api/v1/reports/certificate' => 'public',
         'GET /api/v1/domain-policies' => 'scan:read',
         'POST /api/v1/domain-policies' => 'admin:write',
         'DELETE /api/v1/domain-policies/{id}' => 'admin:write',

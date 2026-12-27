@@ -66,6 +66,8 @@ final class Config
             'db_path' => $dbPath,
             'log_file' => $logFile,
             'report_dir' => $reportDir,
+            // Next to the data it belongs to, like the sessions.
+            'report_key_file' => dirname($dbPath) . '/keys/report-signing.pem',
             'max_concurrency' => self::int('FCC_MAX_CONCURRENCY', 5, 1),
             'request_timeout' => self::int('FCC_REQUEST_TIMEOUT', 15, 1),
             'max_pages' => self::int('FCC_MAX_PAGES', 3, 1),

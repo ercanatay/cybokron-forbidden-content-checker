@@ -36,6 +36,7 @@ use ForbiddenChecker\Infrastructure\Queue\QueueService;
 use ForbiddenChecker\Infrastructure\Security\Credentials;
 use ForbiddenChecker\Infrastructure\Security\CsrfTokenManager;
 use ForbiddenChecker\Infrastructure\Security\RateLimiter;
+use ForbiddenChecker\Infrastructure\Security\ReportSigner;
 use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
 use ForbiddenChecker\Infrastructure\Update\CommandRunner;
@@ -58,6 +59,7 @@ final class App
     private QueueService $queueService;
     private MetricsService $metricsService;
     private ReportExporter $reportExporter;
+    private ReportSigner $reportSigner;
     private UpdateService $updateService;
     private UpdateApplier $updateApplier;
     private TagService $tagService;
@@ -156,7 +158,8 @@ final class App
         $this->bulkImportService = new BulkImportService($urlNormalizer);
         $this->dashboardService = new DashboardService($this->db->pdo());
 
-        $this->reportExporter = new ReportExporter($this->db->pdo(), (string) $config['report_dir'], (string) $config['app_secret']);
+        $this->reportSigner = new ReportSigner((string) $config['report_key_file']);
+        $this->reportExporter = new ReportExporter($this->db->pdo(), (string) $config['report_dir'], $this->reportSigner);
 
         $versionComparator = new VersionComparator();
         $stateRepository = new UpdateStateRepository($this->db->pdo());
@@ -257,6 +260,11 @@ final class App
     public function reports(): ReportExporter
     {
         return $this->reportExporter;
+    }
+
+    public function reportSigner(): ReportSigner
+    {
+        return $this->reportSigner;
     }
 
     public function updates(): UpdateService
