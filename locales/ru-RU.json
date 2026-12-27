@@ -190,7 +190,7 @@
     "update.revoke_title": "Отозвать одобрение для {version}?",
     "update.revoke_body": "CLI не применит эту версию, пока она не будет одобрена повторно.",
     "token.scope": "Область доступа",
-    "token.no_expiry": "Срок действия этого токена не ограничен.",
+    "token.expiry_days": "Срок действия этого токена истекает через {days} дн.",
     "token.name_required": "Введите название токена.",
     "token.issuing": "Создание токена...",
     "token.value": "Токен",

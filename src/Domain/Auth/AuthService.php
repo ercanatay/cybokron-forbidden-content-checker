@@ -22,7 +22,9 @@ final class AuthService
         private readonly string $sessionName,
         private readonly string $appSecret,
         private readonly int $sessionIdleSec = 7200,
-        private readonly int $sessionMaxSec = 43200
+        private readonly int $sessionMaxSec = 43200,
+        private readonly int $tokenDays = 90,
+        private readonly int $tokenMaxDays = 365
     ) {
     }
 
@@ -94,7 +96,7 @@ final class AuthService
     private function tokenUser(string $token): ?array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT u.id, u.email, u.display_name, u.locale, u.mfa_enabled
+            'SELECT u.id, u.email, u.display_name, u.locale, u.mfa_enabled, t.scope
              FROM api_tokens t
              JOIN users u ON u.id = t.user_id
              WHERE t.token_hash = :token_hash
@@ -106,7 +108,7 @@ final class AuthService
         $stmt->execute([':token_hash' => hash('sha256', $token . $this->appSecret)]);
         $row = $stmt->fetchAll()[0] ?? null;
 
-        return $row === null ? null : $this->describe($row, 'token');
+        return $row === null ? null : $this->describe($row, 'token') + ['scopes' => TokenScope::known((string) $row['scope'])];
     }
 
     /**
@@ -200,16 +202,22 @@ final class AuthService
     }
 
     /**
-     * @throws \InvalidArgumentException when the expiry is not a valid future date
+     * @return array{id: int, token: string, expiresAt: string}
+     * @throws \InvalidArgumentException when the scope is unknown or the expiry is not within the allowed time
      */
-    public function issueApiToken(int $userId, string $name, string $scope, ?string $expiresAt): string
+    public function issueApiToken(int $userId, string $name, string $scope, ?string $expiresAt): array
     {
+        if (!TokenScope::isValid($scope)) {
+            throw new \InvalidArgumentException('Unknown token scope.');
+        }
+
+        $expiry = time() + $this->tokenDays * 86400;
         if ($expiresAt !== null) {
-            $expiry = date_create_immutable($expiresAt, new \DateTimeZone('UTC'));
-            if ($expiry === false || $expiry->getTimestamp() <= time()) {
-                throw new \InvalidArgumentException('Token expiry must be a valid future date.');
+            $date = date_create_immutable($expiresAt, new \DateTimeZone('UTC'));
+            $expiry = $date === false ? 0 : $date->getTimestamp();
+            if ($expiry <= time() || $expiry > time() + $this->tokenMaxDays * 86400) {
+                throw new \InvalidArgumentException('Token expiry must be a valid future date within ' . $this->tokenMaxDays . ' days.');
             }
-            $expiresAt = gmdate('Y-m-d H:i:s', $expiry->getTimestamp());
         }
 
         $rawToken = bin2hex(random_bytes(32));
@@ -224,12 +232,54 @@ final class AuthService
             ':name' => $name,
             ':token_hash' => $hash,
             ':scope' => $scope,
-            ':expires_at' => $expiresAt,
+            ':expires_at' => gmdate('Y-m-d H:i:s', $expiry),
         ]);
+        $tokenId = (int) $this->pdo->lastInsertId();
 
-        $this->audit($userId, 'auth.token.issued', ['name' => $name, 'scope' => $scope]);
+        $this->audit($userId, 'auth.token.issued', ['id' => $tokenId, 'name' => $name, 'scope' => $scope]);
 
-        return $rawToken;
+        return ['id' => $tokenId, 'token' => $rawToken, 'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $expiry)];
+    }
+
+    /**
+     * @param int|null $ownerId null: tokens of all accounts
+     * @return array<int, array<string, mixed>>
+     */
+    public function listApiTokens(?int $ownerId = null): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT t.id, u.email AS owner, t.name, t.scope, t.created_at, t.expires_at, t.revoked_at
+             FROM api_tokens t
+             JOIN users u ON u.id = t.user_id
+             WHERE :owner IS NULL OR t.user_id = :owner
+             ORDER BY t.id DESC'
+        );
+        $stmt->bindValue(':owner', $ownerId, $ownerId === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
+        $stmt->execute();
+
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @param int|null $ownerId null: any account
+     * @return bool false when there is no such active token
+     */
+    public function revokeApiToken(int $tokenId, ?int $ownerId, ?int $actorId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE api_tokens SET revoked_at = datetime('now')
+             WHERE id = :id AND revoked_at IS NULL AND (:owner IS NULL OR user_id = :owner)"
+        );
+        $stmt->bindValue(':id', $tokenId, PDO::PARAM_INT);
+        $stmt->bindValue(':owner', $ownerId, $ownerId === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
+        $stmt->execute();
+        if ($stmt->rowCount() !== 1) {
+            return false;
+        }
+
+        $this->audit($actorId, 'auth.token.revoked', ['id' => $tokenId]);
+
+        return true;
     }
 
     /**

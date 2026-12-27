@@ -1951,7 +1951,7 @@
         create("dt", "", t("token.scope", "Scope")),
         add(create("dd"), create("bdi", "mono", TOKEN_SCOPE, { dir: "ltr" }))
       )),
-      create("p", "hint", t("token.no_expiry", "This token does not expire."))
+      create("p", "hint", t("token.expiry_days", "This token expires after {days} days.", { days: formatNumber(state.tokenDays || 90) }))
     );
     form.querySelector(".facts").style.gridTemplateColumns = "minmax(0,1fr)";
 

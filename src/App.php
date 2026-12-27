@@ -93,7 +93,9 @@ final class App
             (string) $config['session_name'],
             (string) $config['app_secret'],
             (int) $config['session_idle_sec'],
-            (int) $config['session_max_sec']
+            (int) $config['session_max_sec'],
+            (int) $config['api_token_days'],
+            (int) $config['api_token_max_days']
         );
         $this->userService = new UserService($this->db->pdo(), $this->authService);
 

@@ -72,6 +72,8 @@ final class Config
             'session_name' => self::string('FCC_SESSION_NAME', 'fcc_session'),
             'session_idle_sec' => self::int('FCC_SESSION_IDLE_SEC', 7200, 60),
             'session_max_sec' => self::int('FCC_SESSION_MAX_SEC', 43200, 60),
+            'api_token_days' => self::int('FCC_API_TOKEN_DAYS', 90, 1),
+            'api_token_max_days' => self::int('FCC_API_TOKEN_MAX_DAYS', 365, 1),
             'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),
             'email_from' => self::string('FCC_EMAIL_FROM', 'noreply@example.com'),
             'email_enabled' => self::bool('FCC_EMAIL_ENABLED', false),

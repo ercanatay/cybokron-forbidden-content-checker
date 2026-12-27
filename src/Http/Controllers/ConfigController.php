@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Domain\Scan\DomainPolicy;
 use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
@@ -14,7 +15,7 @@ final class ConfigController extends ApiController
 {
     public function listDomainPolicies(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -25,7 +26,7 @@ final class ConfigController extends ApiController
 
     public function upsertDomainPolicy(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::ADMIN_WRITE);
         if (!$user) {
             return;
         }
@@ -62,7 +63,7 @@ final class ConfigController extends ApiController
      */
     public function deleteDomainPolicy(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::ADMIN_WRITE);
         if (!$user) {
             return;
         }
@@ -84,7 +85,7 @@ final class ConfigController extends ApiController
 
     public function listSuppressionRules(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -95,7 +96,7 @@ final class ConfigController extends ApiController
 
     public function createSuppressionRule(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -132,7 +133,7 @@ final class ConfigController extends ApiController
 
     public function listScanProfiles(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -150,7 +151,7 @@ final class ConfigController extends ApiController
 
     public function createScanProfile(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -193,7 +194,7 @@ final class ConfigController extends ApiController
 
     public function listKeywordSets(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -213,7 +214,7 @@ final class ConfigController extends ApiController
 
     public function createKeywordSet(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }

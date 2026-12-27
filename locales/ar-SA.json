@@ -190,7 +190,7 @@
     "update.revoke_title": "إلغاء اعتماد {version}؟",
     "update.revoke_body": "لن يطبّق CLI هذا الإصدار حتى يُعتمد مرة أخرى.",
     "token.scope": "النطاق",
-    "token.no_expiry": "لا تنتهي صلاحية هذا الرمز.",
+    "token.expiry_days": "تنتهي صلاحية هذا الرمز بعد {days} يومًا.",
     "token.name_required": "أدخل اسم الرمز.",
     "token.issuing": "جارٍ إصدار الرمز...",
     "token.value": "الرمز",

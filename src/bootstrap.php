@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use ForbiddenChecker\App;
 use ForbiddenChecker\Config;
+use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Controllers\AuthController;
 use ForbiddenChecker\Http\Controllers\ConfigController;
@@ -69,6 +70,8 @@ function fcc_bootstrap(): array
     $router->add('POST', '/api/v1/auth/login', [$auth, 'login']);
     $router->add('POST', '/api/v1/auth/logout', [$auth, 'logout']);
     $router->add('POST', '/api/v1/auth/tokens', [$auth, 'issueToken']);
+    $router->add('GET', '/api/v1/auth/tokens', [$auth, 'listTokens']);
+    $router->add('DELETE', '/api/v1/auth/tokens/{id}', [$auth, 'revokeToken']);
     $router->add('GET', '/api/v1/me', [$auth, 'me']);
 
     $router->add('GET', '/api/v1/locales', [$locale, 'list']);
@@ -207,8 +210,8 @@ function fcc_legacy_scan_response(?array $legacyInput = null): void
         return;
     }
 
-    // Same roles as POST /api/v1/scans.
-    if (!Utils::hasAnyRole((array) ($user['roles'] ?? []), ['admin', 'analyst'])) {
+    // Same roles and scope as POST /api/v1/scans.
+    if (!Utils::hasAnyRole((array) ($user['roles'] ?? []), ['admin', 'analyst']) || !TokenScope::permits($user, TokenScope::SCAN_WRITE)) {
         Response::json(['error' => 'Forbidden legacy request'], 403);
         return;
     }

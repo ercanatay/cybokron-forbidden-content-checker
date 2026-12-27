@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
@@ -15,7 +16,7 @@ final class FeatureController extends ApiController
 
     public function discoverSitemap(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -57,7 +58,7 @@ final class FeatureController extends ApiController
 
     public function bulkImport(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -100,7 +101,7 @@ final class FeatureController extends ApiController
 
     public function listTags(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -110,7 +111,7 @@ final class FeatureController extends ApiController
 
     public function createTag(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -146,7 +147,7 @@ final class FeatureController extends ApiController
 
     public function deleteTag(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::ADMIN_WRITE);
         if (!$user) {
             return;
         }
@@ -166,7 +167,7 @@ final class FeatureController extends ApiController
      */
     public function attachTags(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -200,7 +201,7 @@ final class FeatureController extends ApiController
      */
     public function scanJobTags(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -214,7 +215,7 @@ final class FeatureController extends ApiController
 
     public function listSchedules(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -224,7 +225,7 @@ final class FeatureController extends ApiController
 
     public function createSchedule(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -257,7 +258,7 @@ final class FeatureController extends ApiController
      */
     public function toggleSchedule(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -281,7 +282,7 @@ final class FeatureController extends ApiController
      */
     public function deleteSchedule(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::ADMIN_WRITE);
         if (!$user) {
             return;
         }
@@ -300,7 +301,7 @@ final class FeatureController extends ApiController
 
     public function dashboard(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }

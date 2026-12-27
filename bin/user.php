@@ -15,6 +15,8 @@ Usage:
   php bin/user.php role <email> <admin|analyst|viewer>
   php bin/user.php revoke <email>          Ends all sessions and tokens
   php bin/user.php disable|enable <email>
+  php bin/user.php tokens                  Lists API tokens
+  php bin/user.php revoke-token <id>
 
 Passwords are read from the terminal or from standard input, never from an argument.
 
@@ -86,6 +88,25 @@ try {
         case 'enable':
             $users->setActive($email, $command === 'enable');
             echo 'Account ' . $command . 'd.' . PHP_EOL;
+            break;
+        case 'tokens':
+            foreach ($app->auth()->listApiTokens() as $token) {
+                printf(
+                    "[%d] %s owner=%s scope=\"%s\" expires=%s%s\n",
+                    $token['id'],
+                    $token['name'],
+                    $token['owner'],
+                    $token['scope'],
+                    $token['expires_at'] ?? 'never',
+                    $token['revoked_at'] === null ? '' : ' revoked'
+                );
+            }
+            break;
+        case 'revoke-token':
+            if (!$app->auth()->revokeApiToken((int) $email, null, null)) {
+                throw new RuntimeException('No active token with this number.');
+            }
+            echo 'Token revoked.' . PHP_EOL;
             break;
         default:
             echo USAGE;

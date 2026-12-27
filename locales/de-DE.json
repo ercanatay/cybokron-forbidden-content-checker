@@ -190,7 +190,7 @@
     "update.revoke_title": "Genehmigung für {version} widerrufen?",
     "update.revoke_body": "Die CLI wendet diese Version erst wieder an, wenn sie erneut genehmigt wurde.",
     "token.scope": "Umfang",
-    "token.no_expiry": "Dieses Token läuft nicht ab.",
+    "token.expiry_days": "Dieses Token läuft nach {days} Tagen ab.",
     "token.name_required": "Geben Sie einen Token-Namen ein.",
     "token.issuing": "Token wird erstellt...",
     "token.value": "Token",

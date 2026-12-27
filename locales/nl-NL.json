@@ -190,7 +190,7 @@
     "update.revoke_title": "Goedkeuring voor {version} intrekken?",
     "update.revoke_body": "De CLI past deze versie niet toe totdat deze opnieuw is goedgekeurd.",
     "token.scope": "Bereik",
-    "token.no_expiry": "Dit token verloopt niet.",
+    "token.expiry_days": "Dit token verloopt na {days} dagen.",
     "token.name_required": "Voer een tokennaam in.",
     "token.issuing": "Token wordt uitgegeven...",
     "token.value": "Token",

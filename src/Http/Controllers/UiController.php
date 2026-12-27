@@ -25,6 +25,7 @@ final class UiController extends ApiController
             'csrfToken' => $csrf,
             'user' => $user,
             'apiBase' => '/api/v1',
+            'tokenDays' => $this->app->config()['api_token_days'],
         ];
 
         // Styles are bound to .app and its dir attribute, so both hosts carry the locale as well.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Http\Controllers;
 
 use ForbiddenChecker\App;
+use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
@@ -29,9 +30,10 @@ abstract class ApiController
 
     /**
      * @param array<int, string> $roles
+     * @param string $scope What an API token needs for this endpoint. Tokens are refused unless it is named.
      * @return array<string, mixed>|null
      */
-    protected function requireAuth(Request $request, array $roles = []): ?array
+    protected function requireAuth(Request $request, array $roles = [], string $scope = TokenScope::NONE): ?array
     {
         $traceId = Utils::traceId();
         $user = $this->user($request);
@@ -68,6 +70,18 @@ abstract class ApiController
                 $locale,
                 $traceId,
                 ['requiredRoles' => $roles],
+                403
+            );
+            return null;
+        }
+
+        if (!TokenScope::permits($user, $scope)) {
+            Response::envelopeError(
+                'forbidden',
+                $this->app->translator()->t('error.forbidden', $locale),
+                $locale,
+                $traceId,
+                ['requiredScope' => $scope === TokenScope::NONE ? 'session login' : $scope],
                 403
             );
             return null;

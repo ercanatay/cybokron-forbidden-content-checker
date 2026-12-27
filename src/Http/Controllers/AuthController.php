@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -67,7 +68,7 @@ final class AuthController extends ApiController
 
     public function logout(Request $request): void
     {
-        $user = $this->requireAuth($request);
+        $user = $this->requireAuth($request, [], TokenScope::NONE);
         if (!$user) {
             return;
         }
@@ -83,7 +84,7 @@ final class AuthController extends ApiController
 
     public function me(Request $request): void
     {
-        $user = $this->requireAuth($request);
+        $user = $this->requireAuth($request, [], TokenScope::ANY);
         if (!$user) {
             return;
         }
@@ -96,7 +97,7 @@ final class AuthController extends ApiController
 
     public function issueToken(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::NONE);
         if (!$user) {
             return;
         }
@@ -108,28 +109,86 @@ final class AuthController extends ApiController
 
         $payload = $request->json();
         $name = trim((string) ($payload['name'] ?? 'api-token'));
-        $scope = trim((string) ($payload['scope'] ?? 'scan:read scan:write report:read'));
+        $scope = trim((string) ($payload['scope'] ?? TokenScope::DEFAULT));
         $expiresAt = isset($payload['expiresAt']) ? trim((string) $payload['expiresAt']) : null;
 
-        try {
-            $token = $this->app->auth()->issueApiToken((int) $user['id'], $name, $scope, $expiresAt ?: null);
-        } catch (\InvalidArgumentException) {
+        $problem = match (true) {
+            $name === '' || mb_strlen($name, 'UTF-8') > 100 => ['name' => 'max_100_characters'],
+            !TokenScope::isValid($scope) => ['scope' => 'unknown'],
+            in_array(TokenScope::ADMIN_WRITE, TokenScope::known($scope), true) && !in_array('admin', $user['roles'], true) => ['scope' => 'admin_role_required'],
+            default => null,
+        };
+
+        $token = null;
+        if ($problem === null) {
+            try {
+                $token = $this->app->auth()->issueApiToken((int) $user['id'], $name, $scope, $expiresAt ?: null);
+            } catch (\InvalidArgumentException) {
+                $problem = ['expiresAt' => 'future_date_required', 'maxDays' => $this->app->config()['api_token_max_days']];
+            }
+        }
+
+        if ($token === null) {
             Response::envelopeError(
                 'validation_error',
                 $this->app->translator()->t('error.validation', $locale),
                 $locale,
                 Utils::traceId(),
-                ['expiresAt' => 'future_date_required'],
+                (array) $problem,
                 422
             );
             return;
         }
 
         Response::envelopeSuccess([
-            'token' => $token,
+            'id' => $token['id'],
+            'token' => $token['token'],
             'name' => $name,
             'scope' => $scope,
-            'expiresAt' => $expiresAt,
+            'expiresAt' => $token['expiresAt'],
         ], [], 201);
+    }
+
+    public function listTokens(Request $request): void
+    {
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::NONE);
+        if (!$user) {
+            return;
+        }
+
+        Response::envelopeSuccess(['items' => $this->app->auth()->listApiTokens($this->tokenOwner($user))]);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function revokeToken(Request $request, array $params): void
+    {
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::NONE);
+        if (!$user) {
+            return;
+        }
+
+        $locale = $this->app->translator()->resolveLocale($request, $user['locale'] ?? null);
+        if (!$this->requireCsrf($request, $locale)) {
+            return;
+        }
+
+        if (!$this->app->auth()->revokeApiToken((int) ($params['id'] ?? 0), $this->tokenOwner($user), (int) $user['id'])) {
+            Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+
+        Response::envelopeSuccess(['revoked' => true]);
+    }
+
+    /**
+     * Administrators manage the tokens of every account.
+     *
+     * @param array<string, mixed> $user
+     */
+    private function tokenOwner(array $user): ?int
+    {
+        return in_array('admin', $user['roles'], true) ? null : (int) $user['id'];
     }
 }

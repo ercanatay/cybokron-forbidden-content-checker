@@ -190,7 +190,7 @@
     "update.revoke_title": "Revoke approval for {version}?",
     "update.revoke_body": "The CLI will not apply this version until it is approved again.",
     "token.scope": "Scope",
-    "token.no_expiry": "This token does not expire.",
+    "token.expiry_days": "This token expires after {days} days.",
     "token.name_required": "Enter a token name.",
     "token.issuing": "Issuing token...",
     "token.value": "Token",

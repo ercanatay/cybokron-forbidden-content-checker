@@ -190,7 +190,7 @@
     "update.revoke_title": "{version} için onay geri alınsın mı?",
     "update.revoke_body": "Bu sürüm yeniden onaylanana kadar CLI tarafından uygulanmaz.",
     "token.scope": "Kapsam",
-    "token.no_expiry": "Bu token'ın süresi dolmaz.",
+    "token.expiry_days": "Bu token'ın süresi {days} gün sonra dolar.",
     "token.name_required": "Bir token adı girin.",
     "token.issuing": "Token oluşturuluyor...",
     "token.value": "Token",
