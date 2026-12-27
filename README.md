@@ -2,46 +2,49 @@
 
 Cybokron Forbidden Content Checker is a secure, multilingual, WordPress-first scanning platform for detecting forbidden keywords across websites at scale.
 
-Current release: **[v3.2.2](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.2.2)** (February 12, 2026)
+Current release: **[v3.3.0](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.0)** (December 27, 2026)
 
 Included changes in this release:
-- Rebranded product, UI titles, updater messaging, and report/email labels to **Cybokron Forbidden Content Checker**.
-- Updated updater defaults and release references to the new GitHub repository slug.
-- Synchronized package/container naming and updater User-Agent identifiers with the new brand.
+- Rebuilt web interface with light and dark themes (follows the system setting), self-hosted fonts and a phone layout with a menu and finding cards. Available in 10 languages, including right-to-left Arabic.
+- Security: `.env` is now actually loaded, API token expiry is enforced, the legacy scan endpoint requires the `admin` or `analyst` role, and Bearer authentication works behind Apache + PHP-FPM.
+- Fixes across keyword matching, SSRF policy and sitemap discovery, cron schedules, the job queue, report exports and the updater.
+
+Upgrade note: `.env` was documented but never read before this release. After upgrading, check for a leftover `admin@example.com` account and confirm your secret is set.
 
 Latest release highlights:
-- Runtime compatibility fix for environments without Argon2 support (secure fallback to `PASSWORD_DEFAULT`).
-- Stabilized bootstrap user/password-hash generation for broader PHP builds.
-- README path and release notes cleanup.
-- Sitemap.xml auto-discovery for automatic target URL detection.
-- Scheduled/recurring scans (daily, weekly, monthly, hourly).
-- Tag system for organizing and filtering scans.
-- Bulk URL import from CSV/TXT files.
-- Dashboard with aggregated statistics and top keywords.
+- Matched keywords are highlighted in finding titles and URLs.
+- Waiting, empty and error states in every panel; read-only notes and disabled controls for viewers.
+- Keywords match regardless of case for Turkish, Cyrillic and other non-ASCII text.
+- Targets with a path are scanned themselves; blocked or missing pages are reported as failed instead of clean.
+- 5-part cron expressions are evaluated, and interrupted jobs are recovered while the worker runs.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full list, including known limitations.
 
 ## Table of Contents
 
 1. Overview
-2. What Is New in v3.2
-3. Core Capabilities
-4. Architecture
-5. Requirements
-6. Quick Start
-7. Configuration
-8. Security Model
-9. API Reference
-10. Queue and Worker
-11. Scheduled Scans
-12. Internationalization (10 languages)
-13. Tags
-14. Reporting and Exports
-15. Monitoring and Operations
-16. Automatic Updater
-17. Compatibility and Migration
-18. Testing and CI
-19. Troubleshooting
-20. Changelog and Release Policy
-21. License
+2. Screenshots
+3. What Is New in v3.3
+4. What Is New in v3.2
+5. Core Capabilities
+6. Architecture
+7. Requirements
+8. Quick Start
+9. Configuration
+10. Security Model
+11. API Reference
+12. Queue and Worker
+13. Scheduled Scans
+14. Internationalization (10 languages)
+15. Tags
+16. Reporting and Exports
+17. Monitoring and Operations
+18. Automatic Updater
+19. Compatibility and Migration
+20. Testing and CI
+21. Troubleshooting
+22. Changelog and Release Policy
+23. License
 
 ## Overview
 
@@ -54,6 +57,50 @@ v3 upgrades the project from a single-file checker to a modular application with
 - Queue + worker model for large batches
 - Localization in 10 languages (including Turkish and Arabic/RTL)
 - Multi-format reporting (`csv`, `json`, `xlsx`, `pdf`)
+
+## Screenshots
+
+All screenshots use made-up demo data (`example.com` / `demo.test` domains).
+
+### Login
+
+![Login screen with language selector and optional MFA code](docs/screenshots/login.png)
+
+### Scan workspace
+
+![New scan form with progress bar, scan summary and export buttons](docs/screenshots/scan-workspace.png)
+
+### Findings
+
+![Findings table with highlighted keywords, severity and source](docs/screenshots/findings.png)
+
+### Dashboard
+
+![Dashboard with totals and top keywords](docs/screenshots/dashboard.png)
+
+### Tags and scheduled scans
+
+![Color-coded tags and recurring scan schedules](docs/screenshots/tags-schedules.png)
+
+### Software updates
+
+![Software update panel with an approved update waiting for the CLI](docs/screenshots/software-updates.png)
+
+### Dark theme
+
+![Scan workspace in the dark theme](docs/screenshots/dark-theme.png)
+
+### Mobile
+
+<img src="docs/screenshots/mobile.png" alt="Findings shown as cards on a phone-width screen" width="390">
+
+## What Is New in v3.3
+
+- **New interface**: light and dark themes, self-hosted IBM Plex Sans and JetBrains Mono, section links, skip link and keyboard-friendly dialogs
+- **Phone layout**: menu and finding cards
+- **Safer defaults**: `.env` loading, API token expiry, role check on the legacy endpoint
+- **More reliable scanning**: better keyword matching, sitemap redirects checked against the SSRF policy, cron and queue fixes
+- **Exports**: RFC 4180 CSV, valid XLSX with control characters, correct PDF match counts
 
 ## What Is New in v3.2
 
@@ -442,8 +489,8 @@ php bin/updater.php --apply-approved
 Recommended cron:
 
 ```bash
-0 */6 * * * php /Applications/XAMPP/xamppfiles/htdocs/backlink.ercanatay.com/cybokron-forbidden-content-checker/bin/updater.php --check
-*/5 * * * * php /Applications/XAMPP/xamppfiles/htdocs/backlink.ercanatay.com/cybokron-forbidden-content-checker/bin/updater.php --apply-approved
+0 */6 * * * php /path/to/bin/updater.php --check
+*/5 * * * * php /path/to/bin/updater.php --apply-approved
 ```
 
 ## Compatibility and Migration
@@ -474,6 +521,7 @@ Checks currently included:
 - semantic version comparator and updater state persistence
 - updater check/approval flow
 - updater apply fallback and rollback flow
+- UI assets and browser-side behavior checks
 - tag service CRUD operations
 - bulk import URL parsing and deduplication
 - scheduled scan lifecycle
@@ -520,10 +568,10 @@ GitHub Actions CI pipeline:
 
 ## Changelog and Release Policy
 
-- Changelog file: `/Users/ercanatay/Documents/GitHub/cybokron-forbidden-content-checker/CHANGELOG.md`
-- Version file: `/Users/ercanatay/Documents/GitHub/cybokron-forbidden-content-checker/VERSION`
+- Changelog file: [CHANGELOG.md](CHANGELOG.md)
+- Version file: [VERSION](VERSION)
 - Versioning model: Semantic Versioning (`MAJOR.MINOR.PATCH`)
 
 ## License
 
-MIT License. See `/Users/ercanatay/Documents/GitHub/cybokron-forbidden-content-checker/LICENSE`.
+MIT License. See [LICENSE](LICENSE).
