@@ -17,7 +17,10 @@
     "/api/v1/dashboard": { overview: {}, top_keywords: [] },
     "/api/v1/tags": { items: [] },
     "/api/v1/schedules": {
-      items: [{ id: 1, name: "Nightly", schedule_cron: "1,".repeat(29) + "10", is_active: 1, next_run_at: null }],
+      items: [
+        { id: 1, name: "Nightly", schedule_cron: "1,".repeat(29) + "10", is_active: 1, next_run_at: null, created_by: 1 },
+        { id: 2, name: "Of a colleague", schedule_cron: "daily", is_active: 1, next_run_at: null, created_by: 2 },
+      ],
     },
     "/api/v1/updates/status": { update },
     "/api/v1/scans/1": { scan },
@@ -139,6 +142,16 @@
     el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
     await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["admin"] }, csrfToken: "y" } });
     check("the legacy button follows the switch of the endpoint", el("#startScan") && !el("#runLegacy"), el("#app").textContent.slice(0, 200));
+
+    const canToggle = () => [1, 2].map((id) => !el(`#toggleSchedule-${id}`).disabled).join();
+    check("an administrator changes every schedule", canToggle() === "true,true", canToggle());
+    el("#logoutBar").click();
+    await answer("/api/v1/auth/logout", { success: true, data: {} });
+    el("#loginEmail").value = "b@example.com";
+    el("#loginPassword").value = "x";
+    el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["analyst"] }, csrfToken: "z" } });
+    check("an analyst changes own schedules only", canToggle() === "true,false", canToggle());
 
     check("the page respects its Content-Security-Policy", window.__cspViolations.length === 0, window.__cspViolations.join("; "));
   };

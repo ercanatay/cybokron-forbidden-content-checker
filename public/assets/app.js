@@ -1520,6 +1520,8 @@
   const scheduleRow = (schedule) => {
     const active = Number(schedule.is_active) === 1;
     const action = `toggleSchedule-${schedule.id}`;
+    // Everybody sees all schedules; only the creator and administrators change them.
+    const foreign = canWrite() && !isAdminUser() && Number(schedule.created_by) !== Number(state.user.id);
     const [day, time] = splitTimestamp(utcTimestamp(schedule.next_run_at));
     const info = add(
       create("div", "stack"),
@@ -1546,7 +1548,8 @@
       id: action,
       action,
       extra: `: ${schedule.name}`,
-      locked: !canWrite(),
+      locked: !canWrite() || foreign,
+      ...(foreign && { title: t("error.forbidden", "You do not have permission for this action.") }),
       onClick: async () => {
         setBusy(action, true);
         try {

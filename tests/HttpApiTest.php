@@ -110,6 +110,8 @@ final class HttpApiTest extends TestCase
         }
         $this->assertSame(413, $this->request('POST', '/api/v1/scans', ['targets' => [str_repeat('x', 2100000)]], $bearer)['status']);
 
+        $this->testOwnership($pdo, $session, $scanId, (int) $rule, $tagId);
+
         // Unexpected failures keep the JSON envelope.
         $pdo->exec('ALTER TABLE tags RENAME TO tags_moved; CREATE TABLE tags (broken TEXT)');
         $error = $this->request('GET', '/api/v1/tags', null, $bearer);
@@ -124,6 +126,62 @@ final class HttpApiTest extends TestCase
         $legacy = $this->startServer($public . '/forbidden_checker.php', $public, ['FCC_DB_PATH' => $dbPath, 'FCC_APP_SECRET' => 'http-test', 'FCC_LOG_FILE' => $this->tmpDir() . '/http.log']);
         $this->base = $legacy;
         $this->assertSame(403, $this->request('POST', '/', ['domain' => ''], [...$bearer, 'X-Requested-With: XMLHttpRequest'])['status']);
+    }
+
+    /**
+     * Two analysts and an administrator: everybody reads everything, but changes own records only.
+     *
+     * @param array<int, string> $admin
+     */
+    private function testOwnership(\PDO $pdo, array $admin, int $scanId, int $ruleId, int $tagId): void
+    {
+        $login = function (string $email) use ($pdo): array {
+            $pdo->prepare("INSERT INTO users (email, password_hash, display_name, created_at, updated_at) VALUES (?, ?, '', '', '')")->execute([$email, password_hash('Http-Test-1!', PASSWORD_BCRYPT, ['cost' => 4])]);
+            $pdo->exec("INSERT INTO user_roles SELECT (SELECT MAX(id) FROM users), id FROM roles WHERE name = 'analyst'");
+            $answer = $this->request('POST', '/api/v1/auth/login', ['email' => $email, 'password' => 'Http-Test-1!']);
+            return ['X-CSRF-Token: ' . $answer['json']['data']['csrfToken'], 'Cookie: ' . $answer['cookie']];
+        };
+        $anna = $login('anna@example.com');
+        $ben = $login('ben@example.com');
+
+        $scan = $this->request('POST', '/api/v1/scans', ['targets' => ['example.com'], 'keywords' => ['x']], $anna)['json']['data']['scan']['id'];
+        $schedule = $this->request('POST', '/api/v1/schedules', ['name' => 's', 'targets' => ['example.com'], 'keywords' => ['x'], 'cron' => 'daily'], $anna)['json']['data']['schedule']['id'];
+        $rule = $this->request('POST', '/api/v1/suppression-rules', ['name' => 'x', 'pattern' => 'royale'], $anna)['json']['data']['id'];
+        $changes = [
+            "/api/v1/schedules/$schedule/toggle" => ['active' => false],
+            "/api/v1/suppression-rules/$rule/toggle" => ['active' => false],
+            "/api/v1/scans/$scan/tags" => ['tagIds' => [$tagId]],
+            "/api/v1/scans/$scan/cancel" => [],
+        ];
+
+        foreach (["/api/v1/scans/$scan", "/api/v1/scans/$scan/results", "/api/v1/scans/$scan/tags", '/api/v1/schedules', '/api/v1/suppression-rules'] as $path) {
+            $this->assertSame(200, $this->request('GET', $path, null, $ben)['status'], 'The team shares what it sees: ' . $path);
+        }
+        foreach ($changes as $path => $body) {
+            $refused = $this->request('POST', $path, $body, $ben);
+            $this->assertSame([403, 'not_owner'], [$refused['status'], $refused['json']['error']['details']['reason'] ?? null], $path);
+        }
+        foreach (["/api/v1/scans/$scanId/cancel", "/api/v1/scans/$scanId/tags", "/api/v1/suppression-rules/$ruleId/toggle"] as $path) {
+            $this->assertSame(403, $this->request('POST', $path, ['tagIds' => [$tagId]], $ben)['status'], 'Records of an administrator: ' . $path);
+        }
+        $state = fn (): array => [
+            $pdo->query("SELECT status FROM scan_jobs WHERE id = $scan")->fetchAll(\PDO::FETCH_COLUMN)[0],
+            (int) $pdo->query("SELECT COUNT(*) FROM scan_job_tags WHERE scan_job_id = $scan")->fetchAll(\PDO::FETCH_COLUMN)[0],
+            (int) $pdo->query("SELECT is_active FROM scheduled_scans WHERE id = $schedule")->fetchAll(\PDO::FETCH_COLUMN)[0],
+            (int) $pdo->query("SELECT is_active FROM suppression_rules WHERE id = $rule")->fetchAll(\PDO::FETCH_COLUMN)[0],
+        ];
+        $this->assertSame(['queued', 0, 1, 1], $state(), 'A refused change changes nothing.');
+
+        foreach ([$anna, $admin] as $user) {
+            foreach ($changes as $path => $body) {
+                $this->assertSame(200, $this->request('POST', $path, $body, $user)['status'], $path);
+            }
+            $this->assertSame(['cancelled', 1, 0, 0], $state());
+            $pdo->exec("UPDATE scan_jobs SET status = 'queued' WHERE id = $scan; DELETE FROM scan_job_tags WHERE scan_job_id = $scan; UPDATE scheduled_scans SET is_active = 1; UPDATE suppression_rules SET is_active = 1");
+        }
+        $this->assertSame(404, $this->request('POST', '/api/v1/schedules/999/toggle', [], $anna)['status']);
+        $events = $pdo->query('SELECT DISTINCT event FROM audit_logs')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([], array_values(array_diff(['scan.tagged', 'tag.created', 'schedule.toggled'], $events)));
     }
 
     /**
