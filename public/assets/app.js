@@ -960,7 +960,10 @@
   };
 
   const findingsPanel = () =>
-    panel("findings", t("table.title", "Findings"), {}, create("div", "", undefined, { id: "resultTableHost" }));
+    panel("findings", t("table.title", "Findings"), {
+      // Nobody should take "no findings" for more than it is.
+      subtitle: t("table.scope", "Only the text of links is checked, not the text of pages, scripts or images. A target without findings is not proven to be clean."),
+    }, create("div", "", undefined, { id: "resultTableHost" }));
 
   /** Swaps the content of a panel; the section stays, so links and scroll tracking keep their target. */
   const refreshPanel = (next) => {
@@ -1324,7 +1327,7 @@
       field(t("scan.keywords", "Keywords"), input("keywords", { value: "casino", placeholder: "casino, betting, slot" }),
         t("scan.keywords_hint", "Separate with commas. If empty, casino is used.")),
       field(t("scan.exclude_keywords", "Exclude Keywords"), input("excludeKeywords", { placeholder: "test, demo" }),
-        t("scan.exclude_hint", "Removes exact, case-sensitive matches from Keywords.")),
+        t("scan.exclude_hint", "Removes exact, case-sensitive matches from Keywords. Findings are not filtered.")),
       add(
         create("div", "two"),
         field(t("scan.keyword_mode", "Keyword Mode"), control("select", "keywordMode", {

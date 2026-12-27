@@ -55,6 +55,7 @@
     check("no legacy request while a scan starts", !waiting.some(({ url }) => url === "/forbidden_checker.php"));
     await answer("/api/v1/scans", { success: true, data: { scan } }, 201);
     check("hidden matches are mentioned", el("#statsHost").textContent.includes(messages["stats.suppressed"].replace("{count}", "3")), el("#statsHost").textContent);
+    check("the findings say what was checked", el("#findings").textContent.includes(messages["table.scope"]), el("#findings").textContent);
     check("both runs are open after the scan", !el("#startScan").disabled && !el("#runLegacy").disabled);
 
     el("#runLegacy").click();
