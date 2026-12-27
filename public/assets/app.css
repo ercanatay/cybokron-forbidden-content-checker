@@ -126,7 +126,7 @@ html{scroll-padding-block-start:88px}
 .menu nav a{display:flex;align-items:center;min-height:44px;color:var(--ink);text-decoration:none;font-weight:500;border-block-end:1px solid var(--line)}
 .secnav{display:none}
 .secnav ul{display:flex;gap:4px;max-width:1360px;margin-inline:auto;padding-inline:16px;overflow-x:auto}
-.secnav a{display:flex;align-items:center;min-height:44px;padding-inline:8px;color:var(--muted);text-decoration:none;font-weight:500;font-size:15px;white-space:nowrap;box-shadow:inset 0 -3px 0 transparent}
+.secnav a{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding-inline:8px;color:var(--muted);text-decoration:none;font-weight:500;font-size:15px;white-space:nowrap;box-shadow:inset 0 -3px 0 transparent}
 .secnav a:hover{color:var(--ink)}
 .app .secnav a:focus-visible{outline-offset:-3px}
 .secnav a[aria-current]{color:var(--ink);box-shadow:inset 0 -3px 0 var(--accent)}
@@ -162,7 +162,7 @@ html{scroll-padding-block-start:88px}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:var(--r-control);overflow:clip}
 .stat{background:var(--surface);padding:12px 14px;display:grid;gap:4px;align-content:start;min-width:0}
 .stat:first-child{grid-column:1/-1}
-.stat dt{font-size:14px;line-height:1.35;color:var(--muted)}
+.stat dt{font-size:14px;line-height:1.35;color:var(--muted);overflow-wrap:anywhere;hyphens:auto}
 .stat dd{font-size:24px;line-height:1.25;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:break-word;hyphens:auto}
 .stat dd.txt{font-size:16px;line-height:1.5}
 .stat .badge{white-space:normal}
@@ -183,7 +183,9 @@ html{scroll-padding-block-start:88px}
 .finds-t{width:100%;min-width:1100px;border-collapse:separate;border-spacing:0;font-size:15px;line-height:1.45}
 .finds-t th,.finds-t td{padding:12px 14px;text-align:start;vertical-align:top;border-block-end:1px solid var(--line)}
 .finds-t thead th{font-size:14px;font-weight:600;color:var(--muted);background:var(--sunken);white-space:nowrap}
-.finds-t tbody th{font-weight:500;color:var(--ink);white-space:nowrap}
+.finds-t tbody th{font-weight:500;color:var(--ink)}
+/* Short targets stay on one line; a long URL wraps instead of pushing the other columns away. */
+.finds-t tbody th bdi{display:inline-block;width:max-content;max-width:320px}
 .finds-t tbody tr:last-child th,.finds-t tbody tr:last-child td{border-block-end:0}
 .finds-t tbody tr:hover th,.finds-t tbody tr:hover td{background:var(--sunken)}
 .finds-t .title{color:var(--ink)}
@@ -200,7 +202,8 @@ html{scroll-padding-block-start:88px}
 .fc-title{color:var(--ink);font-size:17px;line-height:1.4}
 .finds-c dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;font-size:15px;align-items:start}
 .finds-c dt{color:var(--muted)}
-.finds-c a{display:inline-block;padding-block:10px;margin-block:-10px}
+.finds-c a{display:inline-block;padding-block:11px;margin-block:-11px}
+.finds-c dd{overflow-wrap:anywhere}
 
 /* 9. Dashboard, tags, schedules, updates ------------------------------------ */
 .kw{display:grid;gap:10px}
