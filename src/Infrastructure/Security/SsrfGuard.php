@@ -18,11 +18,15 @@ final class SsrfGuard
     /**
      * @param Closure(string): array<int, string>|null $resolver Replaces DNS in tests
      * @param array<int, int>|null $allowedPorts null: every port
+     * @param array<int, string> $internalHosts Canonical hosts that may have a private address
+     * @param bool $requireHttps Plain HTTP only where private addresses are allowed
      */
     public function __construct(
         private readonly bool $allowPrivateNetwork = false,
         private readonly ?Closure $resolver = null,
-        private readonly ?array $allowedPorts = null
+        private readonly ?array $allowedPorts = null,
+        private readonly array $internalHosts = [],
+        private readonly bool $requireHttps = false
     ) {
     }
 
@@ -42,6 +46,11 @@ final class SsrfGuard
         if ($host === null) {
             throw new \RuntimeException('Invalid URL host.');
         }
+        $mayBePrivate = $this->allowPrivateNetwork || in_array($host, $this->internalHosts, true);
+        if ($this->requireHttps && !$mayBePrivate && $parts['scheme'] !== 'https') {
+            throw new \RuntimeException('Only HTTPS URLs are allowed.');
+        }
+
         // Before the name is looked up, so a refused address causes no traffic at all.
         $port = $parts['port'] ?? Url::defaultPort($parts['scheme']);
         if ($this->allowedPorts !== null && !in_array($port, $this->allowedPorts, true)) {
@@ -54,7 +63,7 @@ final class SsrfGuard
         }
 
         // Every record counts, not only the one that is used: a mixed answer is not a public site.
-        if (!$this->allowPrivateNetwork) {
+        if (!$mayBePrivate) {
             foreach ($addresses as $address) {
                 if (!self::isPublicIp($address)) {
                     throw new \RuntimeException('Resolved IP is private or reserved.');

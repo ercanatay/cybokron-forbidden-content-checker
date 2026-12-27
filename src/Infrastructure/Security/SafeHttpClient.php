@@ -7,7 +7,7 @@ namespace ForbiddenChecker\Infrastructure\Security;
 use Closure;
 
 /**
- * The only way to request a scanned site. Every hop is checked by the SSRF guard and the domain
+ * The only way to request a scanned site or a webhook. Every hop is checked by the SSRF guard and the domain
  * policy, and connects to exactly the address that was checked.
  */
 final class SafeHttpClient
@@ -56,10 +56,43 @@ final class SafeHttpClient
     }
 
     /**
+     * POST without redirects: data and signature are meant for the given address only. "success" is
+     * a 2xx answer. Its content is not read into memory and not returned.
+     *
+     * @param array<int, string> $headers
+     * @return array{success: bool, retry: bool, status_code: int, content_type: string|null, body: string, error: string|null}
+     */
+    public function post(string $url, string $body, array $headers, string $userAgent = 'CybokronForbiddenContentChecker/3.0'): array
+    {
+        try {
+            $target = $this->ssrfGuard->validateAndResolve($url);
+        } catch (\RuntimeException $e) {
+            return $this->failure('SSRF_BLOCK: ' . $e->getMessage(), false);
+        }
+
+        [$response, $location] = $this->request($target, 0, $userAgent, [
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => [...$headers, 'Expect:'],
+            CURLOPT_WRITEFUNCTION => static fn ($ch, string $chunk): int => strlen($chunk),
+        ]);
+        if ($location !== '') {
+            return $this->failure('Redirects are not followed.', false);
+        }
+
+        $status = $response['status_code'];
+        if ($response['success'] && ($status < 200 || $status > 299)) {
+            return $this->failure('HTTP_' . $status, in_array($status, [408, 429], true), $status);
+        }
+
+        return $response;
+    }
+
+    /**
      * @param array{url: string, host: string, port: int, ip: string} $target
+     * @param array<int, mixed> $options More cURL options
      * @return array{0: array<string, mixed>, 1: string} Response and the address it redirects to
      */
-    private function request(array $target, int $maxBytes, string $userAgent): array
+    private function request(array $target, int $maxBytes, string $userAgent, array $options = []): array
     {
         $body = '';
         $headerBytes = 0;
@@ -67,7 +100,7 @@ final class SafeHttpClient
         $ip = str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'];
 
         $ch = curl_init();
-        curl_setopt_array($ch, [
+        curl_setopt_array($ch, $options + [
             CURLOPT_URL => $target['url'],
             CURLOPT_FOLLOWLOCATION => false, // Followed by get(), so every hop passes the guard
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,

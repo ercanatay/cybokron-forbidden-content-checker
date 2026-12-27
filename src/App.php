@@ -30,6 +30,7 @@ use ForbiddenChecker\Infrastructure\Db\Migrator;
 use ForbiddenChecker\Infrastructure\Export\ReportExporter;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
+use ForbiddenChecker\Infrastructure\Notification\WebhookSigner;
 use ForbiddenChecker\Infrastructure\Observability\MetricsService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
 use ForbiddenChecker\Infrastructure\Security\Credentials;
@@ -126,7 +127,13 @@ final class App
             new NotificationService(
                 $this->db->pdo(),
                 $this->logger,
+                new SafeHttpClient(
+                    new SsrfGuard((bool) $config['allow_private_network'], internalHosts: $config['webhook_internal_hosts'], requireHttps: true),
+                    min(8, (int) $config['request_timeout'])
+                ),
                 (string) $config['webhook_url'],
+                $this->webhookSecret(),
+                (int) $config['max_retries'],
                 (bool) $config['email_enabled'],
                 (string) $config['email_from']
             ),
@@ -193,6 +200,12 @@ final class App
     public function config(): array
     {
         return $this->config;
+    }
+
+    /** Signs webhooks that have no secret of their own. */
+    public function webhookSecret(): string
+    {
+        return (string) $this->config['webhook_secret'] ?: WebhookSigner::derivedSecret((string) $this->config['app_secret']);
     }
 
     public function pdo(): PDO

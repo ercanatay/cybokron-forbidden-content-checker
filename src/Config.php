@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker;
 
+use ForbiddenChecker\Infrastructure\Notification\WebhookSigner;
 use ForbiddenChecker\Support\ConfigurationException;
 use ForbiddenChecker\Support\EnvLoader;
+use ForbiddenChecker\Support\HostName;
 use ForbiddenChecker\Support\StoragePermissions;
 
 final class Config
@@ -86,6 +88,8 @@ final class Config
             'api_token_max_days' => self::int('FCC_API_TOKEN_MAX_DAYS', 365, 1),
             'audit_retention_days' => self::int('FCC_AUDIT_RETENTION_DAYS', 365, 1),
             'hsts_max_age' => self::int('FCC_HSTS_MAX_AGE', 0, 0),
+            'webhook_secret' => self::webhookSecret('FCC_WEBHOOK_SECRET'),
+            'webhook_internal_hosts' => self::hosts('FCC_WEBHOOK_INTERNAL_HOSTS'),
             'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),
             'email_from' => self::string('FCC_EMAIL_FROM', 'noreply@example.com'),
             'email_enabled' => self::bool('FCC_EMAIL_ENABLED', false),
@@ -122,6 +126,33 @@ final class Config
     private static function int(string $key, int $default, int $min): int
     {
         return max($min, (int) self::string($key, (string) $default));
+    }
+
+    private static function webhookSecret(string $key): string
+    {
+        $secret = self::string($key, '');
+        if ($secret !== '' && !WebhookSigner::isUsableSecret($secret)) {
+            throw new ConfigurationException($key . ' must have at least 16 characters, or "whsec_" and Base64.');
+        }
+
+        return $secret;
+    }
+
+    /**
+     * @return array<int, string> Canonical host names
+     */
+    private static function hosts(string $key): array
+    {
+        $hosts = [];
+        foreach (preg_split('/[\s,]+/', self::string($key, ''), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $entry) {
+            $host = HostName::canonical($entry);
+            if ($host === null) {
+                throw new ConfigurationException($key . ' must be a list of host names or addresses without port.');
+            }
+            $hosts[] = $host;
+        }
+
+        return $hosts;
     }
 
     /**
