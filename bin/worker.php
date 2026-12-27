@@ -12,6 +12,7 @@ $queue = $app->queue();
 $scanService = $app->scan();
 
 $queue->recoverStaleJobs();
+$lastRecovery = time();
 
 $once = in_array('--once', $argv, true);
 
@@ -20,6 +21,12 @@ while (true) {
     if ($job === null) {
         if ($once) {
             exit(0);
+        }
+
+        // A job interrupted by a crash only becomes stale after this worker has started.
+        if (time() - $lastRecovery >= 30) {
+            $queue->recoverStaleJobs();
+            $lastRecovery = time();
         }
         sleep(2);
         continue;

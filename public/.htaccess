@@ -1,3 +1,6 @@
+# Pass the Authorization header to PHP-FPM (required for API bearer tokens)
+CGIPassAuth On
+
 RewriteEngine On
 
 RewriteCond %{REQUEST_FILENAME} -f [OR]

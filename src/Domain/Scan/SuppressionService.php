@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Domain\Scan;
 
+use ForbiddenChecker\Support\Utils;
 use PDO;
 
 final class SuppressionService
@@ -60,7 +61,7 @@ final class SuppressionService
                 continue;
             }
 
-            $regex = '/' . str_replace('/', '\\/', $pattern) . '/iu';
+            $regex = Utils::regex($pattern);
             if (@preg_match($regex, $title) === 1 || @preg_match($regex, $url) === 1) {
                 return true;
             }

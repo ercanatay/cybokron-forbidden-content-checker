@@ -29,7 +29,8 @@ final class Router
     public function dispatch(Request $request): bool
     {
         $path = rtrim($request->uriPath(), '/') ?: '/';
-        $method = $request->method();
+        // The web server drops the body of HEAD responses.
+        $method = $request->method() === 'HEAD' ? 'GET' : $request->method();
 
         foreach ($this->routes as $route) {
             if ($route['method'] !== $method) {

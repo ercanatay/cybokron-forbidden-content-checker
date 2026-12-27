@@ -229,6 +229,9 @@ final class UpdateApplier
             throw new \RuntimeException('Database file does not exist for backup: ' . $resolvedDbPath);
         }
 
+        // In WAL mode recent commits live outside the main file until they are checkpointed.
+        $this->pdo->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetchAll();
+
         if (!copy($resolvedDbPath, $dbBackupPath)) {
             throw new \RuntimeException('Unable to create database backup.');
         }
@@ -434,13 +437,13 @@ final class UpdateApplier
                 throw new \RuntimeException('Missing critical file after update: ' . $file);
             }
 
-            $result = $this->commandRunner->run(['php', '-l', $file], $this->projectRoot, 30);
+            $result = $this->commandRunner->run([PHP_BINARY, '-l', $file], $this->projectRoot, 30);
             if ($result['exitCode'] !== 0) {
                 throw new \RuntimeException('PHP lint failed for ' . $file . ': ' . trim($result['stderr'] . ' ' . $result['stdout']));
             }
         }
 
-        $testCommand = ['php', $this->projectRoot . '/tests/run.php'];
+        $testCommand = [PHP_BINARY, $this->projectRoot . '/tests/run.php'];
         $testRes = $this->commandRunner->run($testCommand, $this->projectRoot, 300);
         if ($testRes['exitCode'] !== 0) {
             throw new \RuntimeException('Post-update test suite failed: ' . trim($testRes['stderr'] . ' ' . $testRes['stdout']));

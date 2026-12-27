@@ -4,14 +4,31 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker;
 
+use ForbiddenChecker\Support\EnvLoader;
+
 final class Config
 {
+    private const SUPPORTED_LOCALES = [
+        'en-US',
+        'tr-TR',
+        'es-ES',
+        'fr-FR',
+        'de-DE',
+        'it-IT',
+        'pt-BR',
+        'nl-NL',
+        'ar-SA',
+        'ru-RU',
+    ];
+
     /**
      * @return array<string, mixed>
      */
-    public static function load(): array
+    public static function load(?string $root = null): array
     {
-        $root = dirname(__DIR__);
+        $root ??= dirname(__DIR__);
+        EnvLoader::load($root . '/.env');
+
         $storageDir = $root . '/storage';
         if (!is_dir($storageDir)) {
             mkdir($storageDir, 0775, true);
@@ -27,50 +44,71 @@ final class Config
             mkdir($reportDir, 0775, true);
         }
 
+        $defaultLocale = self::string('FCC_DEFAULT_LOCALE', 'en-US');
+
         return [
-            'app_name' => getenv('FCC_APP_NAME') ?: 'Cybokron Forbidden Content Checker v3',
-            'app_env' => getenv('FCC_APP_ENV') ?: 'production',
-            'app_debug' => filter_var(getenv('FCC_APP_DEBUG') ?: '0', FILTER_VALIDATE_BOOL),
-            'app_secret' => getenv('FCC_APP_SECRET') ?: 'change-me-in-production',
-            'default_locale' => getenv('FCC_DEFAULT_LOCALE') ?: 'en-US',
-            'db_path' => getenv('FCC_DB_PATH') ?: $storageDir . '/checker.sqlite',
-            'log_file' => getenv('FCC_LOG_FILE') ?: $logDir . '/app.log',
+            'app_name' => self::string('FCC_APP_NAME', 'Cybokron Forbidden Content Checker v3'),
+            'app_env' => self::string('FCC_APP_ENV', 'production'),
+            'app_debug' => self::bool('FCC_APP_DEBUG', false),
+            'app_secret' => self::string('FCC_APP_SECRET', 'change-me-in-production'),
+            'default_locale' => in_array($defaultLocale, self::SUPPORTED_LOCALES, true) ? $defaultLocale : 'en-US',
+            'db_path' => self::path($root, self::string('FCC_DB_PATH', 'storage/checker.sqlite')),
+            'log_file' => self::path($root, self::string('FCC_LOG_FILE', 'storage/logs/app.log')),
             'report_dir' => $reportDir,
-            'max_concurrency' => (int) (getenv('FCC_MAX_CONCURRENCY') ?: 5),
-            'request_timeout' => (int) (getenv('FCC_REQUEST_TIMEOUT') ?: 15),
-            'max_pages' => (int) (getenv('FCC_MAX_PAGES') ?: 3),
-            'max_results_per_keyword' => (int) (getenv('FCC_MAX_RESULTS_PER_KEYWORD') ?: 5),
-            'max_retries' => (int) (getenv('FCC_MAX_RETRIES') ?: 2),
-            'allow_private_network' => filter_var(getenv('FCC_ALLOW_PRIVATE_NETWORK') ?: '0', FILTER_VALIDATE_BOOL),
-            'session_name' => getenv('FCC_SESSION_NAME') ?: 'fcc_session',
-            'webhook_url' => getenv('FCC_WEBHOOK_URL') ?: '',
-            'email_from' => getenv('FCC_EMAIL_FROM') ?: 'noreply@example.com',
-            'email_enabled' => filter_var(getenv('FCC_EMAIL_ENABLED') ?: '0', FILTER_VALIDATE_BOOL),
-            'rate_limit_global' => (int) (getenv('FCC_RATE_LIMIT_GLOBAL') ?: 300),
-            'rate_limit_user' => (int) (getenv('FCC_RATE_LIMIT_USER') ?: 120),
-            'rate_limit_window_sec' => (int) (getenv('FCC_RATE_LIMIT_WINDOW_SEC') ?: 60),
-            'worker_stale_after_sec' => (int) (getenv('FCC_WORKER_STALE_AFTER_SEC') ?: 120),
-            'compat_legacy_enabled' => filter_var(getenv('FCC_COMPAT_LEGACY_ENABLED') ?: '1', FILTER_VALIDATE_BOOL),
-            'update_enabled' => filter_var(getenv('FCC_UPDATE_ENABLED') ?: '1', FILTER_VALIDATE_BOOL),
-            'update_repo' => getenv('FCC_UPDATE_REPO') ?: 'ercanatay/cybokron-forbidden-content-checker',
-            'update_remote' => getenv('FCC_UPDATE_REMOTE') ?: 'origin',
-            'update_branch' => getenv('FCC_UPDATE_BRANCH') ?: 'main',
-            'update_check_interval_sec' => (int) (getenv('FCC_UPDATE_CHECK_INTERVAL_SEC') ?: 21600),
-            'update_require_approval' => filter_var(getenv('FCC_UPDATE_REQUIRE_APPROVAL') ?: '1', FILTER_VALIDATE_BOOL),
-            'update_allow_zip_fallback' => filter_var(getenv('FCC_UPDATE_ALLOW_ZIP_FALLBACK') ?: '1', FILTER_VALIDATE_BOOL),
-            'github_token' => getenv('FCC_GITHUB_TOKEN') ?: '',
-            'supported_locales' => [
-                'en-US',
-                'tr-TR',
-                'es-ES',
-                'fr-FR',
-                'de-DE',
-                'it-IT',
-                'pt-BR',
-                'nl-NL',
-                'ar-SA',
-                'ru-RU',
-            ],
+            'max_concurrency' => self::int('FCC_MAX_CONCURRENCY', 5, 1),
+            'request_timeout' => self::int('FCC_REQUEST_TIMEOUT', 15, 1),
+            'max_pages' => self::int('FCC_MAX_PAGES', 3, 1),
+            'max_results_per_keyword' => self::int('FCC_MAX_RESULTS_PER_KEYWORD', 5, 1),
+            'max_retries' => self::int('FCC_MAX_RETRIES', 2, 0),
+            'allow_private_network' => self::bool('FCC_ALLOW_PRIVATE_NETWORK', false),
+            'session_name' => self::string('FCC_SESSION_NAME', 'fcc_session'),
+            'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),
+            'email_from' => self::string('FCC_EMAIL_FROM', 'noreply@example.com'),
+            'email_enabled' => self::bool('FCC_EMAIL_ENABLED', false),
+            'rate_limit_global' => self::int('FCC_RATE_LIMIT_GLOBAL', 300, 1),
+            'rate_limit_user' => self::int('FCC_RATE_LIMIT_USER', 120, 1),
+            'rate_limit_window_sec' => self::int('FCC_RATE_LIMIT_WINDOW_SEC', 60, 1),
+            'worker_stale_after_sec' => self::int('FCC_WORKER_STALE_AFTER_SEC', 120, 1),
+            'compat_legacy_enabled' => self::bool('FCC_COMPAT_LEGACY_ENABLED', true),
+            'update_enabled' => self::bool('FCC_UPDATE_ENABLED', true),
+            'update_repo' => self::string('FCC_UPDATE_REPO', 'ercanatay/cybokron-forbidden-content-checker'),
+            'update_remote' => self::string('FCC_UPDATE_REMOTE', 'origin'),
+            'update_branch' => self::string('FCC_UPDATE_BRANCH', 'main'),
+            'update_check_interval_sec' => self::int('FCC_UPDATE_CHECK_INTERVAL_SEC', 21600, 0),
+            'update_require_approval' => self::bool('FCC_UPDATE_REQUIRE_APPROVAL', true),
+            'update_allow_zip_fallback' => self::bool('FCC_UPDATE_ALLOW_ZIP_FALLBACK', true),
+            'github_token' => self::string('FCC_GITHUB_TOKEN', ''),
+            'supported_locales' => self::SUPPORTED_LOCALES,
         ];
+    }
+
+    private static function string(string $key, string $default): string
+    {
+        $value = getenv($key);
+
+        return $value === false || $value === '' ? $default : $value;
+    }
+
+    private static function bool(string $key, bool $default): bool
+    {
+        return filter_var(self::string($key, $default ? '1' : '0'), FILTER_VALIDATE_BOOL);
+    }
+
+    private static function int(string $key, int $default, int $min): int
+    {
+        return max($min, (int) self::string($key, (string) $default));
+    }
+
+    /**
+     * Relative paths are anchored to the project root; the working directory differs
+     * between PHP-FPM (public/), CLI and cron.
+     */
+    private static function path(string $root, string $path): string
+    {
+        if (str_starts_with($path, '/') || preg_match('~^[A-Za-z]:[\\\\/]~', $path) === 1) {
+            return $path;
+        }
+
+        return $root . '/' . $path;
     }
 }

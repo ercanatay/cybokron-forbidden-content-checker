@@ -16,6 +16,7 @@ use ForbiddenChecker\Http\Controllers\FeatureController;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Http\Router;
+use ForbiddenChecker\Support\Utils;
 
 if (!class_exists(App::class)) {
     $autoload = dirname(__DIR__) . '/vendor/autoload.php';
@@ -140,6 +141,17 @@ function fcc_bootstrap(): array
 }
 
 /**
+ * Last-resort handler for web requests: log the error, answer with the JSON envelope.
+ */
+function fcc_handle_exception(\Throwable $e): void
+{
+    $traceId = Utils::traceId();
+    error_log('[fcc ' . $traceId . '] ' . $e);
+
+    Response::envelopeError('internal_error', 'An internal error occurred.', 'en-US', $traceId, [], 500);
+}
+
+/**
  * @param array<string, mixed>|null $legacyInput
  */
 function fcc_legacy_scan_response(?array $legacyInput = null): void
@@ -149,6 +161,12 @@ function fcc_legacy_scan_response(?array $legacyInput = null): void
     $user = $app->auth()->currentUser($request);
     if (!$user) {
         Response::json(['error' => 'Unauthorized legacy request'], 401);
+        return;
+    }
+
+    // Same roles as POST /api/v1/scans.
+    if (!Utils::hasAnyRole((array) ($user['roles'] ?? []), ['admin', 'analyst'])) {
+        Response::json(['error' => 'Forbidden legacy request'], 403);
         return;
     }
 

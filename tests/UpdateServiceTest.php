@@ -77,7 +77,7 @@ final class UpdateServiceTest extends TestCase
      */
     private function buildService(ReleaseClientInterface $client): array
     {
-        $dbPath = dirname(__DIR__) . '/storage/test-update-service-' . bin2hex(random_bytes(4)) . '.sqlite';
+        $dbPath = $this->tmpDir() . '/test-update-service-' . bin2hex(random_bytes(4)) . '.sqlite';
         @unlink($dbPath);
 
         $db = new Database($dbPath);
@@ -85,7 +85,12 @@ final class UpdateServiceTest extends TestCase
         $migrator->migrate();
 
         $stateRepo = new UpdateStateRepository($db->pdo());
-        $logger = new Logger(dirname(__DIR__) . '/storage/logs/test-update-service.log', true);
+        $logger = new Logger($this->tmpDir() . '/test-update-service.log', true);
+
+        // Own project root, so the suite never takes the real storage/updater.lock.
+        $projectRoot = $this->tmpDir() . '/update-service';
+        @mkdir($projectRoot, 0775, true);
+        copy(dirname(__DIR__) . '/VERSION', $projectRoot . '/VERSION');
 
         $service = new UpdateService(
             $stateRepo,
@@ -93,7 +98,7 @@ final class UpdateServiceTest extends TestCase
             new VersionComparator(),
             $logger,
             $db->pdo(),
-            dirname(__DIR__),
+            $projectRoot,
             true,
             0,
             true

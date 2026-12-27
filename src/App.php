@@ -250,12 +250,11 @@ final class App
      */
     public function enforceRateLimit(Request $request, ?array $user): bool
     {
-        $globalBucket = 'global:' . date('YmdHi');
-        if (!$this->rateLimiter->check($globalBucket, (int) $this->config['rate_limit_global'])) {
+        if (!$this->rateLimiter->check('global', (int) $this->config['rate_limit_global'])) {
             return false;
         }
 
         $identifier = $user ? 'user:' . (string) $user['id'] : 'ip:' . $request->ip();
-        return $this->rateLimiter->check($identifier . ':' . date('YmdHi'), (int) $this->config['rate_limit_user']);
+        return $this->rateLimiter->check($identifier, (int) $this->config['rate_limit_user']);
     }
 }

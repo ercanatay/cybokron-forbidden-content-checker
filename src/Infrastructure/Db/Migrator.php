@@ -34,7 +34,8 @@ final class Migrator
 
     private function seedDefaultAdmin(): void
     {
-        $email = getenv('FCC_ADMIN_EMAIL') ?: 'admin@example.com';
+        // AuthService::login() looks users up by lower-cased email.
+        $email = mb_strtolower(trim(getenv('FCC_ADMIN_EMAIL') ?: 'admin@example.com'), 'UTF-8');
         $password = getenv('FCC_ADMIN_PASSWORD') ?: 'admin123!ChangeNow';
 
         $stmt = $this->pdo->prepare('SELECT id FROM users WHERE email = :email LIMIT 1');
@@ -57,7 +58,7 @@ final class Migrator
             ':email' => $email,
             ':password_hash' => $passwordHash,
             ':display_name' => 'Administrator',
-            ':locale' => 'en-US',
+            ':locale' => getenv('FCC_DEFAULT_LOCALE') ?: 'en-US',
         ]);
 
         $userId = (int) $this->pdo->lastInsertId();

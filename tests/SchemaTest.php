@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Tests;
 
-use ForbiddenChecker\Config;
 use ForbiddenChecker\Infrastructure\Db\Database;
 use ForbiddenChecker\Infrastructure\Db\Migrator;
 
@@ -12,8 +11,7 @@ final class SchemaTest extends TestCase
 {
     public function run(): void
     {
-        $config = Config::load();
-        $dbPath = dirname(__DIR__) . '/storage/test-checker.sqlite';
+        $dbPath = $this->tmpDir() . '/test-checker.sqlite';
         @unlink($dbPath);
 
         $db = new Database($dbPath);

@@ -12,7 +12,7 @@ final class UpdateStateRepositoryTest extends TestCase
 {
     public function run(): void
     {
-        $dbPath = dirname(__DIR__) . '/storage/test-update-state.sqlite';
+        $dbPath = $this->tmpDir() . '/test-update-state.sqlite';
         @unlink($dbPath);
 
         $db = new Database($dbPath);

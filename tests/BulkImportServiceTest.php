@@ -35,6 +35,16 @@ final class BulkImportServiceTest extends TestCase
         $result = $service->parseUrls("https://example.com\nhttps://test.org", 'auto');
         $this->assertSame(2, count($result['urls']), 'Auto-detect should parse line-separated');
 
+        // CSV rows with full URLs, header and labels
+        $result = $service->parseUrls("url,name\nhttps://example.com/a,Site A\nhttps://test.org,\"Site, B\"");
+        $this->assertSame(['https://example.com/a', 'https://test.org/'], $result['urls']);
+        $result = $service->parseUrls("https://example.com,Site A\nhttps://test.org,Site B");
+        $this->assertSame(['https://example.com/', 'https://test.org/'], $result['urls'], 'CSV with URLs should be auto-detected');
+
+        // A comma inside a plain URL is not a separator
+        $result = $service->parseUrls("https://example.com/a,b\nhttps://test.org");
+        $this->assertSame(['https://example.com/a%2Cb', 'https://test.org/'], $result['urls']);
+
         // Duplicate entries should be skipped
         $result = $service->parseUrls("example.com\nexample.com\nexample.com");
         $this->assertSame(1, count($result['urls']), 'Duplicates should be removed');

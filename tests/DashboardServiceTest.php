@@ -12,7 +12,7 @@ final class DashboardServiceTest extends TestCase
 {
     public function run(): void
     {
-        $dbPath = dirname(__DIR__) . '/storage/test-dashboard.sqlite';
+        $dbPath = $this->tmpDir() . '/test-dashboard.sqlite';
         @unlink($dbPath);
 
         $db = new Database($dbPath);

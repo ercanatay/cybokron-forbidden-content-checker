@@ -27,9 +27,19 @@ if (is_file($autoload)) {
     });
 }
 
+// The suite asserts built-in defaults; ignore the configuration of the host installation.
+foreach (array_keys(getenv()) as $name) {
+    if (str_starts_with((string) $name, 'FCC_')) {
+        putenv((string) $name);
+    }
+}
+
 $tests = [
+    ForbiddenChecker\Tests\ConfigTest::class,
     ForbiddenChecker\Tests\UrlNormalizerTest::class,
     ForbiddenChecker\Tests\LocaleCompletenessTest::class,
+    ForbiddenChecker\Tests\UiAssetsTest::class,
+    ForbiddenChecker\Tests\UiBehaviorTest::class,
     ForbiddenChecker\Tests\ResultScorerTest::class,
     ForbiddenChecker\Tests\TotpServiceTest::class,
     ForbiddenChecker\Tests\SchemaTest::class,
@@ -42,10 +52,16 @@ $tests = [
     ForbiddenChecker\Tests\BulkImportServiceTest::class,
     ForbiddenChecker\Tests\ScheduleServiceTest::class,
     ForbiddenChecker\Tests\DashboardServiceTest::class,
+    ForbiddenChecker\Tests\CronExpressionTest::class,
+    ForbiddenChecker\Tests\ScanPipelineTest::class,
+    ForbiddenChecker\Tests\ReportExporterTest::class,
+    ForbiddenChecker\Tests\ConcurrencyTest::class,
+    ForbiddenChecker\Tests\HttpApiTest::class,
 ];
 
 $totalAssertions = 0;
 $failures = [];
+$skipped = [];
 
 foreach ($tests as $testClass) {
     try {
@@ -54,6 +70,11 @@ foreach ($tests as $testClass) {
             throw new RuntimeException('Missing run() method: ' . $testClass);
         }
         $test->run();
+        if ($test->assertionCount() === 0) {
+            $skipped[] = $testClass;
+            fwrite(STDOUT, "[SKIP] {$testClass}\n");
+            continue;
+        }
         $totalAssertions += $test->assertionCount();
         fwrite(STDOUT, "[PASS] {$testClass}\n");
     } catch (Throwable $e) {
@@ -65,6 +86,11 @@ foreach ($tests as $testClass) {
 if (count($failures) > 0) {
     fwrite(STDOUT, "\nFailures: " . count($failures) . "\n");
     exit(1);
+}
+
+if (count($skipped) > 0) {
+    fwrite(STDOUT, "\nINCOMPLETE: not run: " . implode(', ', $skipped) . ". The other tests passed. Assertions: {$totalAssertions}\n");
+    exit(0);
 }
 
 fwrite(STDOUT, "\nAll tests passed. Assertions: {$totalAssertions}\n");

@@ -39,14 +39,10 @@ final class AuthServiceTest extends TestCase
     private function setUp(): void
     {
         $suffix = bin2hex(random_bytes(4));
-        $this->dbPath = dirname(__DIR__) . '/storage/test-auth-' . $suffix . '.sqlite';
+        $this->dbPath = $this->tmpDir() . '/test-auth-' . $suffix . '.sqlite';
         $this->removeSqliteArtifacts($this->dbPath);
 
-        $logDir = dirname(__DIR__) . '/storage/logs';
-        if (!is_dir($logDir)) {
-            mkdir($logDir, 0775, true);
-        }
-        $this->logPath = $logDir . '/test-auth-' . $suffix . '.log';
+        $this->logPath = $this->tmpDir() . '/test-auth-' . $suffix . '.log';
 
         $this->db = new Database($this->dbPath);
         $migrator = new Migrator($this->db->pdo(), dirname(__DIR__) . '/database/schema.sql');

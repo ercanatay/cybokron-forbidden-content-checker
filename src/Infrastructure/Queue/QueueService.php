@@ -42,53 +42,57 @@ final class QueueService
      */
     public function claimNext(string $workerId): ?array
     {
-        $this->pdo->beginTransaction();
+        // Take the write lock up front: upgrading a read transaction fails immediately with
+        // "database is locked" when another process has written in between.
+        $this->pdo->exec('BEGIN IMMEDIATE');
 
-        $select = $this->pdo->query(
-            "SELECT id
-             FROM scan_jobs
-             WHERE status = 'queued'
-             ORDER BY created_at ASC
-             LIMIT 1"
-        );
-        $jobId = $select->fetchColumn();
+        try {
+            $jobId = $this->pdo->query(
+                "SELECT id
+                 FROM scan_jobs
+                 WHERE status = 'queued'
+                 ORDER BY created_at ASC, id ASC
+                 LIMIT 1"
+            )->fetchAll(PDO::FETCH_COLUMN)[0] ?? null;
 
-        if ($jobId === false) {
-            $this->pdo->commit();
-            return null;
+            $job = null;
+            if ($jobId !== null) {
+                $update = $this->pdo->prepare(
+                    "UPDATE scan_jobs
+                     SET status = 'running', worker_id = :worker_id, started_at = datetime('now'), updated_at = datetime('now')
+                     WHERE id = :id"
+                );
+                $update->execute([
+                    ':id' => (int) $jobId,
+                    ':worker_id' => $workerId,
+                ]);
+
+                $jobStmt = $this->pdo->prepare('SELECT * FROM scan_jobs WHERE id = :id');
+                $jobStmt->execute([':id' => (int) $jobId]);
+                $job = $jobStmt->fetchAll()[0] ?? null;
+            }
+
+            $this->pdo->exec('COMMIT');
+
+            return $job;
+        } catch (\Throwable $e) {
+            $this->pdo->exec('ROLLBACK');
+            throw $e;
         }
-
-        $update = $this->pdo->prepare(
-            "UPDATE scan_jobs
-             SET status = 'running', worker_id = :worker_id, started_at = datetime('now'), updated_at = datetime('now')
-             WHERE id = :id AND status = 'queued'"
-        );
-        $update->execute([
-            ':id' => (int) $jobId,
-            ':worker_id' => $workerId,
-        ]);
-
-        if ($update->rowCount() !== 1) {
-            $this->pdo->rollBack();
-            return null;
-        }
-
-        $jobStmt = $this->pdo->prepare('SELECT * FROM scan_jobs WHERE id = :id LIMIT 1');
-        $jobStmt->execute([':id' => (int) $jobId]);
-        $job = $jobStmt->fetch();
-
-        $this->pdo->commit();
-
-        return $job ?: null;
     }
 
-    public function markCancelled(int $jobId): void
+    /**
+     * Cancels a job that has not finished yet. Returns false when there is none.
+     */
+    public function markCancelled(int $jobId): bool
     {
         $stmt = $this->pdo->prepare(
             "UPDATE scan_jobs
              SET status = 'cancelled', finished_at = datetime('now'), updated_at = datetime('now')
-             WHERE id = :id"
+             WHERE id = :id AND status IN ('pending', 'queued', 'running')"
         );
         $stmt->execute([':id' => $jobId]);
+
+        return $stmt->rowCount() === 1;
     }
 }

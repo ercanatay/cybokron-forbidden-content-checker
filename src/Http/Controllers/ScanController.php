@@ -145,7 +145,23 @@ final class ScanController extends ApiController
         }
 
         $scanId = (int) ($params['id'] ?? 0);
-        $this->app->queue()->markCancelled($scanId);
+        $scan = $this->app->scan()->getScanJob($scanId);
+        if ($scan === null) {
+            Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+
+        if (!$this->app->queue()->markCancelled($scanId)) {
+            Response::envelopeError(
+                'scan_not_cancellable',
+                $this->app->translator()->t('error.validation', $locale),
+                $locale,
+                Utils::traceId(),
+                ['status' => (string) $scan['status']],
+                409
+            );
+            return;
+        }
 
         Response::envelopeSuccess([
             'scanId' => $scanId,
