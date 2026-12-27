@@ -150,6 +150,8 @@ It is a standard PDF signature, so PDF readers and `pdfsig` can check it as well
 
 ## Upgrading from 3.3.1
 
+- Back up the database and `.env` first.
+- The PHP extension `zlib` is required.
 - Scans of other ports than 80 and 443 fail with `Port ... is not allowed`. Set `FCC_ALLOWED_PORTS` if you need them.
 - Webhooks to `http://` or internal addresses fail. Use HTTPS, or list the host in `FCC_WEBHOOK_INTERNAL_HOSTS`. Redirects are no longer followed.
 - MFA secrets are encrypted at the first start. After going back to 3.3.1, accounts with MFA cannot log in until MFA is turned off and on again. Backups from before the upgrade still contain the old values.

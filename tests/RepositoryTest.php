@@ -28,6 +28,12 @@ final class RepositoryTest extends TestCase
         $this->assertTrue($users[1] !== [] && !in_array(explode(':', end($users[1]))[0], ['0', 'root'], true), 'The container must not run as root.');
         $this->assertTrue(preg_match('/^FROM \S+@sha256:[0-9a-f]{64}$/m', $dockerfile) === 1, 'Pin the base image.');
 
+        // A release is named everywhere.
+        $version = trim((string) file_get_contents($root . '/VERSION'));
+        $this->assertTrue(str_contains((string) file_get_contents($root . '/README.md'), "Current release: **[v$version](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v$version)**"), 'README.md: current release');
+        preg_match('/^## \[(\d[^\]]*)\] - \d{4}-\d{2}-\d{2}$/m', (string) file_get_contents($root . '/CHANGELOG.md'), $release);
+        $this->assertSame($version, $release[1] ?? null, 'CHANGELOG.md: latest release');
+
         // Links and settings in the documentation exist.
         $example = (string) file_get_contents($root . '/.env.example');
         foreach (['README.md', 'docs/SECURITY.md'] as $name) {

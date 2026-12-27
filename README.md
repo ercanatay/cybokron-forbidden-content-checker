@@ -2,30 +2,25 @@
 
 Cybokron Forbidden Content Checker is a secure, multilingual, WordPress-first scanning platform for detecting forbidden keywords across websites at scale.
 
-Current release: **[v3.3.1](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.1)** (December 27, 2026)
+Current release: **[v3.3.2](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.2)** (December 28, 2026)
 
-Security release. Included changes in this release:
-- No default credentials: published example secrets and passwords are refused, and accounts are managed with `php bin/user.php`.
-- Scans connect only to the address that passed the SSRF check, and the domain policy applies to every request: pages, redirects, sitemaps and next pages.
-- API token scopes are enforced (`403` without the scope, `422` for unknown scopes). Tokens can be listed and revoked, and new ones expire after 90 days by default.
-- Sessions are checked against the database for every request, so role changes, revocation and disabled accounts take effect at once.
-- Repeated failed logins are delayed, an MFA code works once, and visitors cannot use up the rate limit of logged-in users.
-- Updates install exactly the approved commit, and `rolled_back` is reported only after the old code has been verified.
+Security and accessibility release. Included changes in this release:
+- PDF reports have a standard signature over the whole document, including all findings. Recipients check it with `php bin/verify-report.php` or a PDF reader.
+- Webhooks are signed and pass the SSRF check. Scans connect to ports 80 and 443 only, unless you allow others.
+- Only the creator of a record and administrators can change it. MFA secrets are encrypted in the database.
+- The Docker container runs without root and capabilities. The base image and the CI actions are pinned.
+- Comparisons tell findings that are gone from findings that are only hidden by a rule.
+- The interface says what a scan checks, the phone menu and the keyboard focus behave as expected, and a page without JavaScript explains itself.
 
 Upgrade notes:
-- `FCC_APP_SECRET` must be set to a value of your own; otherwise the application answers `503 setup_required`.
-- Recommended in `.env`: `FCC_APP_DEBUG=0`. Set `FCC_COMPAT_LEGACY_ENABLED=0` if nothing uses `/forbidden_checker.php`, `FCC_UPDATE_ALLOW_ZIP_FALLBACK=0` for git installations (without git it turns updates off), and `FCC_TRUSTED_PROXIES` behind a reverse proxy.
-- Restart the worker after the update. All users have to log in again once.
-- Review existing API tokens and suppression rules. Older tokens without an expiry stay valid until they are revoked (`php bin/user.php tokens`), and older broad rules stay active.
-- Prometheus needs a token with the scope `metrics:read`; `/metrics` is no longer public.
-- Web server, worker and cron must run as the same user, unless the database is group-writable.
+- Back up the database and `.env` first. MFA secrets are encrypted at the first start, and version 3.3.1 cannot read them afterwards.
+- Set `FCC_ALLOWED_PORTS` if you scan other ports than 80 and 443.
+- Webhooks need HTTPS and a public address. List receivers in your own network in `FCC_WEBHOOK_INTERNAL_HOSTS`.
+- The PHP extension `zlib` is required. Restart the worker after the update.
+- Docker: the container listens on port 8080 instead of 80. On Linux run `sudo chown -R 33:33 storage`.
+- If you maintain a copy of this repository on GitHub, turn on private vulnerability reporting (Settings, Security), so that problems can be reported confidentially.
 
-Latest release highlights:
-- Oversized answers no longer stop the worker, and a job is given up after three interruptions. Targets, keywords and sitemap requests have limits.
-- CSV reports neutralize formulas; XLSX cells are written as text.
-- Findings hidden by suppression rules are stored and counted in scans and reports (`?includeSuppressed=1` lists them). Changes of rules and settings are audited.
-- `Content-Security-Policy` and other security headers, restricted file permissions, and a `.dockerignore` that keeps `.env` and `storage/` out of the image.
-- New settings for limits, sessions, tokens, proxies, audit retention and HSTS, see [Configuration](#configuration).
+[docs/SECURITY.md](docs/SECURITY.md#upgrading-from-331) has the details. If you come from 3.3.0 or earlier, read the notes for [v3.3.1](#what-is-new-in-v331) as well.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and [docs/SECURITY.md](docs/SECURITY.md) for safe settings, what is covered and what is not.
 
@@ -35,28 +30,29 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list and [docs/SECURITY.md](docs/S
 
 1. Overview
 2. Screenshots
-3. What Is New in v3.3.1
-4. What Is New in v3.3
-5. What Is New in v3.2
-6. Core Capabilities
-7. Architecture
-8. Requirements
-9. Quick Start
-10. Configuration
-11. Security Model
-12. API Reference
-13. Queue and Worker
-14. Scheduled Scans
-15. Internationalization (10 languages)
-16. Tags
-17. Reporting and Exports
-18. Monitoring and Operations
-19. Automatic Updater
-20. Compatibility and Migration
-21. Testing and CI
-22. Troubleshooting
-23. Changelog and Release Policy
-24. License
+3. What Is New in v3.3.2
+4. What Is New in v3.3.1
+5. What Is New in v3.3
+6. What Is New in v3.2
+7. Core Capabilities
+8. Architecture
+9. Requirements
+10. Quick Start
+11. Configuration
+12. Security Model
+13. API Reference
+14. Queue and Worker
+15. Scheduled Scans
+16. Internationalization (10 languages)
+17. Tags
+18. Reporting and Exports
+19. Monitoring and Operations
+20. Automatic Updater
+21. Compatibility and Migration
+22. Testing and CI
+23. Troubleshooting
+24. Changelog and Release Policy
+25. License
 
 ## Overview
 
@@ -106,6 +102,18 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 
 <img src="docs/screenshots/mobile.png" alt="Findings shown as cards on a phone-width screen" width="390">
 
+## What Is New in v3.3.2
+
+- **PDF reports**: standard signature (RSA-3072, SHA-256), all findings attached as JSON, `bin/verify-report.php`, certificate from `bin/keys.php` or `GET /reports/certificate`
+- **Webhooks**: signed as described by [Standard Webhooks](https://www.standardwebhooks.com), sent through the SSRF guard, repeated after temporary failures
+- **Ownership**: analysts change their own scans, schedules and rules only (`403`, `not_owner`); reading stays shared
+- **MFA**: secrets are encrypted with AES-256-GCM
+- **Scanning**: `FCC_ALLOWED_PORTS`, IPv6 spellings of IPv4 addresses follow the domain policy, names with letters like `ş` work on macOS
+- **Comparisons**: `suppressed` and `was_suppressed` next to `new` and `resolved`; hidden findings are counted in trends and on the dashboard
+- **Docker and CI**: `www-data` on port 8080, no capabilities, base image pinned by digest, actions pinned to commits, `tests/docker-smoke.sh`
+- **Interface**: note on what a scan checks in 10 languages; the phone menu closes when it is left and with `Esc`; focus is kept after login and logout; explanation when JavaScript is off
+- **Documentation**: [docs/SECURITY.md](docs/SECURITY.md) with threat model, safe settings and accepted risks
+
 ## What Is New in v3.3.1
 
 - **API tokens**: enforced scopes, `GET /auth/tokens`, `DELETE /auth/tokens/{id}`, 90 days default lifetime
@@ -114,6 +122,29 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 - **Limits**: size of answers, scans, sitemaps and request bodies (`422 limit_exceeded`, `413`)
 - **Monitoring**: `/metrics` needs a login or a `metrics:read` token, `/readyz` returns no queue length
 - **Updater**: approval bound to a commit, verified rollback, no zip archive over a git repository
+
+In detail:
+
+- No default credentials: published example secrets and passwords are refused, and accounts are managed with `php bin/user.php`.
+- Scans connect only to the address that passed the SSRF check, and the domain policy applies to every request: pages, redirects, sitemaps and next pages.
+- API token scopes are enforced (`403` without the scope, `422` for unknown scopes). Tokens can be listed and revoked, and new ones expire after 90 days by default.
+- Sessions are checked against the database for every request, so role changes, revocation and disabled accounts take effect at once.
+- Repeated failed logins are delayed, an MFA code works once, and visitors cannot use up the rate limit of logged-in users.
+- Updates install exactly the approved commit, and `rolled_back` is reported only after the old code has been verified.
+- Oversized answers no longer stop the worker, and a job is given up after three interruptions. Targets, keywords and sitemap requests have limits.
+- CSV reports neutralize formulas; XLSX cells are written as text.
+- Findings hidden by suppression rules are stored and counted in scans and reports (`?includeSuppressed=1` lists them). Changes of rules and settings are audited.
+- `Content-Security-Policy` and other security headers, restricted file permissions, and a `.dockerignore` that keeps `.env` and `storage/` out of the image.
+- New settings for limits, sessions, tokens, proxies, audit retention and HSTS, see [Configuration](#configuration).
+
+Upgrade notes for 3.3.0 and earlier:
+
+- `FCC_APP_SECRET` must be set to a value of your own; otherwise the application answers `503 setup_required`.
+- Recommended in `.env`: `FCC_APP_DEBUG=0`. Set `FCC_COMPAT_LEGACY_ENABLED=0` if nothing uses `/forbidden_checker.php`, `FCC_UPDATE_ALLOW_ZIP_FALLBACK=0` for git installations (without git it turns updates off), and `FCC_TRUSTED_PROXIES` behind a reverse proxy.
+- Restart the worker after the update. All users have to log in again once.
+- Review existing API tokens and suppression rules. Older tokens without an expiry stay valid until they are revoked (`php bin/user.php tokens`), and older broad rules stay active.
+- Prometheus needs a token with the scope `metrics:read`; `/metrics` is no longer public.
+- Web server, worker and cron must run as the same user, unless the database is group-writable.
 
 ## What Is New in v3.3
 
@@ -651,7 +682,7 @@ Checks currently included:
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 
-The suite makes 4386 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` two assertions are left out.
+The suite makes 4458 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` two assertions are left out.
 
 GitHub Actions CI pipeline:
 

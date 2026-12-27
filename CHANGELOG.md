@@ -4,14 +4,15 @@ All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.3.2] - 2026-12-28
 
 ### Before you upgrade
 
 - Scans of other ports than 80 and 443 need `FCC_ALLOWED_PORTS`.
 - Webhooks need HTTPS and a public address. List receivers in your own network in `FCC_WEBHOOK_INTERNAL_HOSTS`.
 - Docker: the container listens on port 8080 instead of 80 and runs as `www-data` (33:33). On Linux `storage/` must belong to that user.
-- MFA secrets are encrypted at the first start. Earlier versions cannot read them, and neither can the application after a change of `FCC_APP_SECRET`; turn MFA off and on again in that case.
+- Back up the database and `.env`. MFA secrets are encrypted at the first start. Earlier versions cannot read them, and neither can the application after a change of `FCC_APP_SECRET`; turn MFA off and on again in that case.
+- The PHP extension `zlib` is required.
 - Restart the worker after the update.
 
 ### Added
@@ -22,13 +23,14 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Comparisons have the list `suppressed` and `was_suppressed` for new findings; trends have `match_count` and `suppressed_count`, the dashboard `total_suppressed`.
 - The interface says what a scan checks, and that excluded keywords do not filter findings.
 - `tests/docker-smoke.sh`, also in CI.
+- Without JavaScript the page explains why it is empty, in all 10 languages.
 
 ### Changed
 
 - Analysts can cancel and tag only their own scans, and switch only their own schedules and suppression rules (`403`, `not_owner`). Reading stays shared. Unknown schedules get `404`.
 - PDF reports contain all findings as an attached JSON file. The HMAC line is gone.
 - Webhooks are repeated after temporary failures and do not follow redirects. `notifications` keeps the status, but not the answer of the receiver.
-- The PHP extension `zlib` is required.
+- On phones the menu lies over the page instead of moving it down.
 
 ### Security
 
@@ -45,6 +47,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Target names with letters like `ş` were refused or damaged on macOS.
 - Domain policy entries with an IPv6 address had no effect.
 - A finding hidden by a new suppression rule was reported as resolved (now `suppressed`).
+- The phone menu stayed open and covered the focused field after leaving it with the keyboard, and `Esc` did not close it from there. It also closes when the page is pressed.
+- Keyboard focus was lost after login and logout. It is on the heading of the main content or in the email field now.
 - Sitemap entries with non-ASCII letters were dropped, and `ftp://` targets were turned into a site called `ftp`.
 
 ## [3.3.1] - 2026-12-27
