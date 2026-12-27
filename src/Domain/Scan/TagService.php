@@ -78,7 +78,9 @@ final class TagService
     public function attachTags(int $scanJobId, array $tagIds): void
     {
         $stmt = $this->pdo->prepare(
-            'INSERT OR IGNORE INTO scan_job_tags (scan_job_id, tag_id) VALUES (:scan_job_id, :tag_id)'
+            // OR IGNORE does not cover foreign keys; unknown tags are skipped by the SELECT.
+            'INSERT OR IGNORE INTO scan_job_tags (scan_job_id, tag_id)
+             SELECT :scan_job_id, id FROM tags WHERE id = :tag_id'
         );
         foreach ($tagIds as $tagId) {
             $stmt->execute([

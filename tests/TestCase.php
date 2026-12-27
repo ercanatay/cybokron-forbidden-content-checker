@@ -34,6 +34,43 @@ abstract class TestCase
         return self::$tmpDir;
     }
 
+    /**
+     * Starts PHP's built-in server on a free local port; it is stopped when the process ends.
+     *
+     * @param array<string, string> $env
+     * @return string Base URL without trailing slash
+     */
+    protected function startServer(string $router, string $docRoot, array $env = []): string
+    {
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $address = (string) stream_socket_get_name($probe, false);
+        fclose($probe);
+
+        $log = $this->tmpDir() . '/server.log';
+        $process = proc_open(
+            [PHP_BINARY, '-S', $address, '-t', $docRoot, $router],
+            [['pipe', 'r'], ['file', $log, 'a'], ['file', $log, 'a']],
+            $pipes,
+            null,
+            $env + getenv()
+        );
+        register_shutdown_function(static function () use ($process): void {
+            proc_terminate($process);
+            proc_close($process);
+        });
+
+        for ($i = 0; $i < 100; $i++) {
+            $socket = @stream_socket_client('tcp://' . $address, $errno, $error, 1);
+            if ($socket !== false) {
+                fclose($socket);
+                return 'http://' . $address;
+            }
+            usleep(50000);
+        }
+
+        throw new \RuntimeException('Test server did not start.');
+    }
+
     protected function assertTrue(bool $condition, string $message = 'Expected condition to be true'): void
     {
         $this->assertions++;

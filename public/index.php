@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/bootstrap.php';
 
+set_exception_handler('fcc_handle_exception');
+
 [$app, $router, $request] = fcc_bootstrap();
 
 $dispatched = $router->dispatch($request);

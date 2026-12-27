@@ -47,7 +47,7 @@ final class AuthService
              JOIN users u ON u.id = t.user_id
              WHERE t.token_hash = :token_hash
                AND t.revoked_at IS NULL
-               AND (t.expires_at IS NULL OR t.expires_at > datetime(\'now\'))
+               AND (t.expires_at IS NULL OR datetime(t.expires_at) > datetime(\'now\'))
              LIMIT 1'
         );
         $stmt->execute([':token_hash' => $hash]);
@@ -136,8 +136,19 @@ final class AuthService
         session_destroy();
     }
 
+    /**
+     * @throws \InvalidArgumentException when the expiry is not a valid future date
+     */
     public function issueApiToken(int $userId, string $name, string $scope, ?string $expiresAt): string
     {
+        if ($expiresAt !== null) {
+            $expiry = date_create_immutable($expiresAt, new \DateTimeZone('UTC'));
+            if ($expiry === false || $expiry->getTimestamp() <= time()) {
+                throw new \InvalidArgumentException('Token expiry must be a valid future date.');
+            }
+            $expiresAt = gmdate('Y-m-d H:i:s', $expiry->getTimestamp());
+        }
+
         $rawToken = bin2hex(random_bytes(32));
         $hash = hash('sha256', $rawToken . $this->appSecret);
 

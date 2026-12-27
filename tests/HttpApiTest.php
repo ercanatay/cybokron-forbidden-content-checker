@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ForbiddenChecker\Tests;
+
+use ForbiddenChecker\Domain\Scan\TagService;
+use ForbiddenChecker\Infrastructure\Db\Database;
+
+/**
+ * Exercises the front controller over HTTP with a temporary database.
+ */
+final class HttpApiTest extends TestCase
+{
+    private string $base;
+
+    public function run(): void
+    {
+        $dbPath = $this->tmpDir() . '/http.sqlite';
+        $public = dirname(__DIR__) . '/public';
+        $this->base = $this->startServer($public . '/index.php', $public, [
+            'FCC_DB_PATH' => $dbPath,
+            'FCC_LOG_FILE' => $this->tmpDir() . '/http.log',
+            'FCC_APP_SECRET' => 'http-test',
+            'FCC_APP_DEBUG' => '0',
+            'FCC_DEFAULT_LOCALE' => 'tr-TR',
+            'FCC_ADMIN_EMAIL' => 'admin@example.com',
+            'FCC_ADMIN_PASSWORD' => 'Http-Test-1!',
+            'FCC_ALLOW_PRIVATE_NETWORK' => '0',
+            'FCC_RATE_LIMIT_USER' => '1000',
+            'FCC_RATE_LIMIT_GLOBAL' => '1000',
+        ]);
+
+        $this->assertSame(200, $this->request('HEAD', '/')['status'], 'HEAD should be routed like GET.');
+        $home = $this->request('GET', '/');
+        $this->assertTrue(str_contains($home['body'], '<html lang="tr-TR"'));
+        $this->assertSame(404, $this->request('GET', '/.env')['status']);
+        $this->assertSame('not_found', $this->request('GET', '/api/v1/unknown')['json']['error']['code']);
+        $this->assertSame(401, $this->request('GET', '/api/v1/me')['status']);
+
+        $login = $this->request('POST', '/api/v1/auth/login', ['email' => 'admin@example.com', 'password' => 'Http-Test-1!']);
+        $this->assertSame(200, $login['status']);
+        $this->assertSame('tr-TR', $login['json']['data']['user']['locale']);
+        $session = ['X-CSRF-Token: ' . $login['json']['data']['csrfToken'], 'Cookie: ' . $login['cookie']];
+        $this->assertSame(419, $this->request('POST', '/api/v1/auth/tokens', [], [$session[1]])['status'], 'CSRF token is required.');
+
+        foreach (['not a date', gmdate('Y-m-d\TH:i:s\Z', time() - 60)] as $invalid) {
+            $this->assertSame(422, $this->request('POST', '/api/v1/auth/tokens', ['expiresAt' => $invalid], $session)['status']);
+        }
+        $token = $this->request('POST', '/api/v1/auth/tokens', ['expiresAt' => gmdate('Y-m-d\TH:i:s\Z', time() + 3600)], $session);
+        $this->assertSame(201, $token['status']);
+        $bearer = ['Authorization: Bearer ' . $token['json']['data']['token']];
+        $this->assertSame(200, $this->request('GET', '/api/v1/me', null, $bearer)['status']);
+
+        // Tokens stored in ISO 8601 by earlier versions must expire on time, not at midnight.
+        $pdo = (new Database($dbPath))->pdo();
+        $pdo->prepare('UPDATE api_tokens SET expires_at = ?')->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 1)]);
+        $this->assertSame(401, $this->request('GET', '/api/v1/me', null, $bearer)['status'], 'Expired token should be rejected.');
+        $pdo->exec('UPDATE api_tokens SET expires_at = NULL');
+
+        $tagId = (int) $this->request('POST', '/api/v1/tags', ['name' => 'demo'], $bearer)['json']['data']['tag']['id'];
+        $this->assertSame(404, $this->request('POST', '/api/v1/scans/999/tags', ['tagIds' => [$tagId]], $bearer)['status']);
+        $this->assertSame(404, $this->request('POST', '/api/v1/scans/999/cancel', [], $bearer)['status']);
+
+        $scan = $this->request('POST', '/api/v1/scans', ['targets' => ['example.com'], 'keywords' => ['x']], $bearer);
+        $this->assertSame('queued', $scan['json']['data']['scan']['status']);
+        $scanId = (int) $scan['json']['data']['scan']['id'];
+        $tags = $this->request('POST', "/api/v1/scans/$scanId/tags", ['tagIds' => [$tagId, 999]], $bearer);
+        $this->assertSame(['demo'], array_column($tags['json']['data']['tags'], 'name'), 'Unknown tags should be skipped.');
+        $this->assertSame([$scanId], array_map('intval', array_column((new TagService($pdo))->getScanJobsByTag($tagId), 'id')));
+        $this->assertSame(200, $this->request('POST', "/api/v1/scans/$scanId/cancel", [], $bearer)['status']);
+        $this->assertSame(409, $this->request('POST', "/api/v1/scans/$scanId/cancel", [], $bearer)['status']);
+
+        // Unexpected failures keep the JSON envelope.
+        $pdo->exec('ALTER TABLE tags RENAME TO tags_moved; CREATE TABLE tags (broken TEXT)');
+        $error = $this->request('GET', '/api/v1/tags', null, $bearer);
+        $this->assertSame(500, $error['status']);
+        $this->assertSame('internal_error', $error['json']['error']['code'] ?? null);
+
+        // Viewers are read-only, also through the legacy endpoint.
+        $pdo->exec("UPDATE user_roles SET role_id = (SELECT id FROM roles WHERE name = 'viewer')");
+        $this->assertSame(200, $this->request('GET', "/api/v1/scans/$scanId", null, $bearer)['status']);
+        $this->assertSame(403, $this->request('POST', '/api/v1/scans', ['targets' => ['example.com']], $bearer)['status']);
+
+        $legacy = $this->startServer($public . '/forbidden_checker.php', $public, ['FCC_DB_PATH' => $dbPath, 'FCC_APP_SECRET' => 'http-test', 'FCC_LOG_FILE' => $this->tmpDir() . '/http.log']);
+        $this->base = $legacy;
+        $this->assertSame(403, $this->request('POST', '/', ['domain' => ''], [...$bearer, 'X-Requested-With: XMLHttpRequest'])['status']);
+    }
+
+    /**
+     * @param array<string, mixed>|null $body
+     * @param array<int, string> $headers
+     * @return array{status: int, body: string, json: mixed, cookie: string}
+     */
+    private function request(string $method, string $path, ?array $body = null, array $headers = []): array
+    {
+        $cookie = '';
+        $ch = curl_init($this->base . $path);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_NOBODY => $method === 'HEAD',
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_PROXY => '',
+            CURLOPT_HTTPHEADER => [...$headers, 'Content-Type: application/json'],
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$cookie): int {
+                if (preg_match('/^Set-Cookie:\s*([^;]+)/i', $line, $matches) === 1) {
+                    $cookie = $matches[1];
+                }
+                return strlen($line);
+            },
+        ]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
+        }
+        $response = (string) curl_exec($ch);
+
+        return [
+            'status' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
+            'body' => $response,
+            'json' => json_decode($response, true),
+            'cookie' => $cookie,
+        ];
+    }
+}

@@ -98,7 +98,19 @@ final class AuthController extends ApiController
         $scope = trim((string) ($payload['scope'] ?? 'scan:read scan:write report:read'));
         $expiresAt = isset($payload['expiresAt']) ? trim((string) $payload['expiresAt']) : null;
 
-        $token = $this->app->auth()->issueApiToken((int) $user['id'], $name, $scope, $expiresAt ?: null);
+        try {
+            $token = $this->app->auth()->issueApiToken((int) $user['id'], $name, $scope, $expiresAt ?: null);
+        } catch (\InvalidArgumentException) {
+            Response::envelopeError(
+                'validation_error',
+                $this->app->translator()->t('error.validation', $locale),
+                $locale,
+                Utils::traceId(),
+                ['expiresAt' => 'future_date_required'],
+                422
+            );
+            return;
+        }
 
         Response::envelopeSuccess([
             'token' => $token,

@@ -9,6 +9,7 @@ $isLegacyAjax = $_SERVER['REQUEST_METHOD'] === 'POST'
     && strtolower((string) $_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
 
 if ($isLegacyAjax) {
+    set_exception_handler('fcc_handle_exception');
     fcc_legacy_scan_response();
     exit;
 }

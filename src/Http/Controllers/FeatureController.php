@@ -176,6 +176,11 @@ final class FeatureController extends ApiController
             return;
         }
 
+        if ($this->app->scan()->getScanJob($scanJobId) === null) {
+            Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+
         $this->app->tags()->attachTags($scanJobId, array_map('intval', $tagIds));
         $tags = $this->app->tags()->getTagsForScanJob($scanJobId);
         Response::envelopeSuccess(['scanJobId' => $scanJobId, 'tags' => $tags]);

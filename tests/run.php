@@ -50,6 +50,8 @@ $tests = [
     ForbiddenChecker\Tests\BulkImportServiceTest::class,
     ForbiddenChecker\Tests\ScheduleServiceTest::class,
     ForbiddenChecker\Tests\DashboardServiceTest::class,
+    ForbiddenChecker\Tests\ConcurrencyTest::class,
+    ForbiddenChecker\Tests\HttpApiTest::class,
 ];
 
 $totalAssertions = 0;
