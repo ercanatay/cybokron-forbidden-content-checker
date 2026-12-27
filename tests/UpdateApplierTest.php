@@ -60,10 +60,13 @@ final class UpdateApplierTest extends TestCase
         $this->approve($stateRepo, $commit);
 
         $applier = $this->buildApplier($root, $pdo, null, true, 'origin', 'main');
+        $umask = umask(0077);
         $state = $applier->applyApprovedUpdate(1);
+        $this->assertSame(0077, umask($umask));
 
         $this->assertSame('applied', $state['status']);
         $this->assertSame('git', $state['lastTransport']);
+        $this->assertSame(0644, fileperms($root . '/VERSION') & 0777, 'The web server must be able to read new code.');
         $this->assertSame([null, null], [$state['approvedVersion'], $state['approvedCommit']]);
         $this->assertSame($commit, $this->runOrFail(['git', 'rev-parse', 'HEAD'], $root));
 
@@ -162,7 +165,10 @@ final class UpdateApplierTest extends TestCase
         $this->assertThrows(fn () => $this->buildApplier($root, $pdo, $this->zipFetcher('1.0.1', true), false)->applyApprovedUpdate(1), 'zip archive are disabled');
         $this->approve($stateRepo);
 
+        $umask = umask(0077);
         $state = $this->buildApplier($root, $pdo, $this->zipFetcher('1.0.1', true))->applyApprovedUpdate(1);
+        umask($umask);
+        $this->assertSame([0644, 0755], [fileperms($root . '/public/index.php') & 0777, fileperms($root . '/public') & 0777]);
         $this->assertSame(['applied', 'zip'], [$state['status'], $state['lastTransport']]);
         $this->assertSame('1.0.1', trim((string) file_get_contents($root . '/VERSION')));
         $this->assertSame('SECRET=1', (string) file_get_contents($root . '/.env'));

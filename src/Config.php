@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker;
 
 use ForbiddenChecker\Support\EnvLoader;
+use ForbiddenChecker\Support\StoragePermissions;
 
 final class Config
 {
@@ -29,6 +30,10 @@ final class Config
         $root ??= dirname(__DIR__);
         EnvLoader::load($root . '/.env');
 
+        $dbPath = self::path($root, self::string('FCC_DB_PATH', 'storage/checker.sqlite'));
+        $logFile = self::path($root, self::string('FCC_LOG_FILE', 'storage/logs/app.log'));
+        StoragePermissions::restrictNewFiles($dbPath);
+
         $storageDir = $root . '/storage';
         if (!is_dir($storageDir)) {
             mkdir($storageDir, 0775, true);
@@ -44,6 +49,8 @@ final class Config
             mkdir($reportDir, 0775, true);
         }
 
+        StoragePermissions::tighten($storageDir, $dbPath, $logFile);
+
         $defaultLocale = self::string('FCC_DEFAULT_LOCALE', 'en-US');
 
         return [
@@ -53,8 +60,8 @@ final class Config
             'app_debug' => self::bool('FCC_APP_DEBUG', false) && self::string('FCC_APP_ENV', 'production') !== 'production',
             'app_secret' => self::string('FCC_APP_SECRET', ''),
             'default_locale' => in_array($defaultLocale, self::SUPPORTED_LOCALES, true) ? $defaultLocale : 'en-US',
-            'db_path' => self::path($root, self::string('FCC_DB_PATH', 'storage/checker.sqlite')),
-            'log_file' => self::path($root, self::string('FCC_LOG_FILE', 'storage/logs/app.log')),
+            'db_path' => $dbPath,
+            'log_file' => $logFile,
             'report_dir' => $reportDir,
             'max_concurrency' => self::int('FCC_MAX_CONCURRENCY', 5, 1),
             'request_timeout' => self::int('FCC_REQUEST_TIMEOUT', 15, 1),

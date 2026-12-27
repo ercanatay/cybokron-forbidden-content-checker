@@ -68,6 +68,8 @@ $tests = [
     ForbiddenChecker\Tests\TokenScopeTest::class,
     ForbiddenChecker\Tests\LoginProtectionTest::class,
     ForbiddenChecker\Tests\WebHardeningTest::class,
+    ForbiddenChecker\Tests\StoragePermissionsTest::class,
+    ForbiddenChecker\Tests\ApacheAccessTest::class,
 ];
 
 $totalAssertions = 0;

@@ -1,0 +1,6 @@
+# The document root is public/. If it was set to this directory by mistake, nothing but public/ is
+# served: no .env, no storage/ and no .git/. Rewrite rules instead of "Require", because "Require"
+# would replace access rules of the server.
+RewriteEngine On
+RewriteRule ^(?:public/|forbidden_checker\.php$) - [L]
+RewriteRule ^ - [F,L]

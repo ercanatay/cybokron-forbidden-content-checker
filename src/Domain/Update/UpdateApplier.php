@@ -115,6 +115,8 @@ final class UpdateApplier
             $transport = null;
             $this->undo = null;
             $this->workDir = null;
+            // The web server may run as another user and must be able to read the code.
+            $umask = umask(0022);
 
             try {
                 $git = $this->captureGitMeta();
@@ -206,6 +208,7 @@ final class UpdateApplier
 
                 throw new \RuntimeException('Update apply failed: ' . $e->getMessage(), 0, $e);
             } finally {
+                umask($umask);
                 // After a failed rollback it may hold the only complete copy of the old code.
                 if ($this->workDir !== null && ($rollbackSucceeded ?? true) !== false) {
                     CodeSwap::removeTree($this->workDir);
