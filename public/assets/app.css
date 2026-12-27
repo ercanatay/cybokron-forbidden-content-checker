@@ -40,6 +40,8 @@ body{margin:0}
 /* Keeps focused controls and section targets clear of the sticky bar. */
 :root{--bar-space:88px}
 @media (min-width:720px){:root{--bar-space:140px}}
+/* The controls join the bar at 800px, and a long product name needs four lines beside them. */
+@media (min-width:800px) and (max-width:859px){:root{--bar-space:152px}}
 html{scroll-padding-block-start:var(--bar-space)}
 /* The bar lies in that space, so focusing one of its controls would scroll the page up. */
 html:has(.bar :focus){scroll-padding-block-start:0}

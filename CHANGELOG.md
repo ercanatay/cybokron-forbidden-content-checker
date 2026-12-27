@@ -50,6 +50,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 - The phone menu stayed open and covered the focused field after leaving it with the keyboard, and `Esc` did not close it from there. It also closes when the page is pressed.
 - Keyboard focus was lost after login and logout. It is on the heading of the main content or in the email field now.
 - Messages were inside two live regions, so screen readers could read them twice. Errors and warnings are announced at once, other messages politely, and each only once.
+- The product name had lost "Cybokron" in 8 languages. Translations also got back missing details (small batches, MFA code, baseline), clearer terms and shorter notes.
 - Sitemap entries with non-ASCII letters were dropped, and `ftp://` targets were turned into a site called `ftp`.
 
 ## [3.3.1] - 2026-12-27
