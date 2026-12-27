@@ -35,6 +35,7 @@ final class DashboardService
         $totalScans = $this->pdo->query('SELECT COUNT(*) FROM scan_jobs')->fetchColumn();
         $totalTargets = $this->pdo->query('SELECT SUM(target_count) FROM scan_jobs')->fetchColumn();
         $totalMatches = $this->pdo->query('SELECT SUM(match_count) FROM scan_jobs')->fetchColumn();
+        $totalSuppressed = $this->pdo->query('SELECT SUM(suppressed_count) FROM scan_jobs')->fetchColumn();
         $activeSchedules = $this->pdo->query('SELECT COUNT(*) FROM scheduled_scans WHERE is_active = 1')->fetchColumn();
         $totalTags = $this->pdo->query('SELECT COUNT(*) FROM tags')->fetchColumn();
 
@@ -42,6 +43,7 @@ final class DashboardService
             'total_scans' => (int) ($totalScans ?: 0),
             'total_targets' => (int) ($totalTargets ?: 0),
             'total_matches' => (int) ($totalMatches ?: 0),
+            'total_suppressed' => (int) ($totalSuppressed ?: 0),
             'active_schedules' => (int) ($activeSchedules ?: 0),
             'total_tags' => (int) ($totalTags ?: 0),
         ];
@@ -53,7 +55,7 @@ final class DashboardService
     private function getRecentScans(): array
     {
         $stmt = $this->pdo->query(
-            'SELECT id, status, target_count, match_count, created_at, finished_at
+            'SELECT id, status, target_count, match_count, suppressed_count, created_at, finished_at
              FROM scan_jobs
              ORDER BY created_at DESC
              LIMIT 10'
@@ -97,7 +99,7 @@ final class DashboardService
     private function getDailyActivity(): array
     {
         $stmt = $this->pdo->query(
-            "SELECT DATE(created_at) AS day, COUNT(*) AS scan_count, SUM(match_count) AS total_matches
+            "SELECT DATE(created_at) AS day, COUNT(*) AS scan_count, SUM(match_count) AS total_matches, SUM(suppressed_count) AS total_suppressed
              FROM scan_jobs
              WHERE created_at >= datetime('now', '-30 days')
              GROUP BY DATE(created_at)

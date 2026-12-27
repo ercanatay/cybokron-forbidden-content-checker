@@ -29,7 +29,9 @@ final class TrendService
                     COUNT(1) AS scan_count,
                     SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
                     SUM(CASE WHEN status = 'partial' THEN 1 ELSE 0 END) AS partial_count,
-                    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count
+                    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count,
+                    SUM(match_count) AS match_count,
+                    SUM(suppressed_count) AS suppressed_count
              FROM scan_jobs
              GROUP BY bucket
              ORDER BY bucket ASC"

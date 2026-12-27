@@ -35,6 +35,7 @@ final class ScanPipelineTest extends TestCase
         $this->testInvalidRegexIsRejected();
         $this->testRegexLimitIsNoCleanResult();
         $this->testSuppressedMatchesAreKept();
+        $this->testSuppressedIsNotResolved();
         $this->testCancellationAndRecovery();
         $this->testOversizedAnswerEndsTheJob();
         $this->testJobIsGivenUpAfterRepeatedInterruptions();
@@ -146,6 +147,41 @@ final class ScanPipelineTest extends TestCase
         foreach (['casino', 'example\.com', '^Casino Royale', '/blog/\d+'] as $pattern) {
             $this->assertSame(false, SuppressionService::isTooBroad($pattern), $pattern);
         }
+    }
+
+    private function testSuppressedIsNotResolved(): void
+    {
+        $scans = $this->app->scan();
+        $pdo = $this->app->pdo();
+        $diff = static function (array $scan, array $baseline) use ($scans): array {
+            $diff = $scans->diffAgainstBaseline((int) $scan['id'], (int) $baseline['id']);
+            return [
+                'new' => array_column($diff['new'], 'was_suppressed', 'title'),
+                'resolved' => array_column($diff['resolved'], 'title'),
+                'suppressed' => array_column($diff['suppressed'], 'title'),
+                'unchanged' => $diff['unchanged_count'],
+            ];
+        };
+
+        $all = $this->scan(['keywords' => ['item', 'bahis']]);
+        $pdo->exec("INSERT INTO suppression_rules (id, name, pattern, is_active, created_by, created_at) VALUES (1, 'item 1', 'item 1\$', 1, 1, '')");
+        $hidden = $this->scan(['keywords' => ['item', 'bahis']]);
+        $this->assertSame(['new' => [], 'resolved' => [], 'suppressed' => ['Item 1'], 'unchanged' => 5], $diff($hidden, $all), 'A hidden finding is still on the site.');
+        $this->assertSame(['new' => ['Item 1' => true], 'resolved' => [], 'suppressed' => [], 'unchanged' => 5], $diff($all, $hidden), 'Without the rule it is reported again.');
+        $this->assertSame(['new' => [], 'resolved' => [], 'suppressed' => [], 'unchanged' => 5], $diff($hidden, $hidden));
+
+        // Really gone or really new, with the rule in place.
+        $less = $this->scan(['keywords' => ['item']]);
+        $this->assertSame(['new' => [], 'resolved' => ['BAHİS Siteleri'], 'suppressed' => ['Item 1'], 'unchanged' => 4], $diff($less, $all));
+        $this->assertSame(['new' => ['BAHİS Siteleri' => false], 'resolved' => [], 'suppressed' => [], 'unchanged' => 4], $diff($hidden, $less));
+
+        $trend = $scans->trend('day');
+        $sums = $pdo->query('SELECT SUM(match_count), SUM(suppressed_count) FROM scan_jobs')->fetchAll(\PDO::FETCH_NUM)[0];
+        $this->assertSame(array_map('intval', $sums), [(int) array_sum(array_column($trend, 'match_count')), (int) array_sum(array_column($trend, 'suppressed_count'))]);
+        $this->assertTrue((int) $sums[1] >= 3);
+        $dashboard = $this->app->dashboard()->getSummary();
+        $this->assertSame([(int) $sums[1], (int) $sums[1]], [$dashboard['overview']['total_suppressed'], (int) array_sum(array_column($dashboard['daily_activity'], 'total_suppressed'))]);
+        $pdo->exec('DELETE FROM suppression_rules');
     }
 
     private function testCancellationAndRecovery(): void

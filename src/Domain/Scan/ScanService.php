@@ -335,23 +335,30 @@ final class ScanService
     }
 
     /**
+     * "resolved" findings are gone from the site. Those that are still there, but hidden by a
+     * suppression rule now, are "suppressed". A finding whose rule was removed is "new" again, with
+     * "was_suppressed" set.
+     *
      * @return array<string, mixed>
      */
     public function diffAgainstBaseline(int $scanJobId, int $baselineScanJobId): array
     {
-        $current = $this->collectMatchSignatures($scanJobId);
-        $baseline = $this->collectMatchSignatures($baselineScanJobId);
+        [$current, $currentHidden] = $this->collectMatchSignatures($scanJobId);
+        [$baseline, $baselineHidden] = $this->collectMatchSignatures($baselineScanJobId);
 
-        $new = array_values(array_diff(array_keys($current), array_keys($baseline)));
-        $resolved = array_values(array_diff(array_keys($baseline), array_keys($current)));
-        $unchanged = array_values(array_intersect(array_keys($current), array_keys($baseline)));
+        $new = [];
+        foreach (array_diff_key($current, $baseline) as $signature => $match) {
+            $new[] = $match + ['was_suppressed' => isset($baselineHidden[$signature])];
+        }
+        $gone = array_diff_key($baseline, $current);
 
         return [
             'scanJobId' => $scanJobId,
             'baselineScanJobId' => $baselineScanJobId,
-            'new' => array_map(static fn (string $signature): array => $current[$signature], $new),
-            'resolved' => array_map(static fn (string $signature): array => $baseline[$signature], $resolved),
-            'unchanged_count' => count($unchanged),
+            'new' => $new,
+            'resolved' => array_values(array_diff_key($gone, $currentHidden)),
+            'suppressed' => array_values(array_intersect_key($gone, $currentHidden)),
+            'unchanged_count' => count(array_intersect_key($current, $baseline)),
         ];
     }
 
@@ -646,23 +653,24 @@ final class ScanService
     }
 
     /**
-     * @return array<string, array<string, mixed>>
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>} Visible and
+     *         suppressed matches. One that is both, e.g. under two titles, counts as visible.
      */
     private function collectMatchSignatures(int $scanJobId): array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT sm.keyword, sm.url, sm.title, sm.severity, sr.target
+            "SELECT sm.keyword, sm.url, sm.title, sm.severity, sm.is_suppressed, sr.target
              FROM scan_results sr
              JOIN scan_matches sm ON sm.scan_result_id = sr.id
-             WHERE sr.scan_job_id = :scan_job_id AND sm.is_suppressed = 0"
+             WHERE sr.scan_job_id = :scan_job_id"
         );
         $stmt->execute([':scan_job_id' => $scanJobId]);
         $rows = $stmt->fetchAll() ?: [];
 
-        $map = [];
+        $maps = [[], []];
         foreach ($rows as $row) {
             $signature = strtolower((string) $row['keyword']) . '|' . strtolower((string) $row['url']);
-            $map[$signature] = [
+            $maps[(int) $row['is_suppressed']][$signature] = [
                 'keyword' => (string) $row['keyword'],
                 'url' => (string) $row['url'],
                 'title' => (string) $row['title'],
@@ -671,6 +679,6 @@ final class ScanService
             ];
         }
 
-        return $map;
+        return [$maps[0], array_diff_key($maps[1], $maps[0])];
     }
 }
