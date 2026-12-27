@@ -2,49 +2,59 @@
 
 Cybokron Forbidden Content Checker is a secure, multilingual, WordPress-first scanning platform for detecting forbidden keywords across websites at scale.
 
-Current release: **[v3.3.0](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.0)** (December 27, 2026)
+Current release: **[v3.3.1](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.1)** (December 27, 2026)
 
-Included changes in this release:
-- Rebuilt web interface with light and dark themes (follows the system setting), self-hosted fonts and a phone layout with a menu and finding cards. Available in 10 languages, including right-to-left Arabic.
-- Security: `.env` is now actually loaded, API token expiry is enforced, the legacy scan endpoint requires the `admin` or `analyst` role, and Bearer authentication works behind Apache + PHP-FPM.
-- Fixes across keyword matching, SSRF policy and sitemap discovery, cron schedules, the job queue, report exports and the updater.
+Security release. Included changes in this release:
+- No default credentials: published example secrets and passwords are refused, and accounts are managed with `php bin/user.php`.
+- Scans connect only to the address that passed the SSRF check, and the domain policy applies to every request: pages, redirects, sitemaps and next pages.
+- API token scopes are enforced (`403` without the scope, `422` for unknown scopes). Tokens can be listed and revoked, and new ones expire after 90 days by default.
+- Sessions are checked against the database for every request, so role changes, revocation and disabled accounts take effect at once.
+- Repeated failed logins are delayed, an MFA code works once, and visitors cannot use up the rate limit of logged-in users.
+- Updates install exactly the approved commit, and `rolled_back` is reported only after the old code has been verified.
 
-Upgrade note: `.env` was documented but never read before this release. After upgrading, check for a leftover `admin@example.com` account and confirm your secret is set.
+Upgrade notes:
+- `FCC_APP_SECRET` must be set to a value of your own; otherwise the application answers `503 setup_required`.
+- Recommended in `.env`: `FCC_APP_DEBUG=0`. Set `FCC_COMPAT_LEGACY_ENABLED=0` if nothing uses `/forbidden_checker.php`, `FCC_UPDATE_ALLOW_ZIP_FALLBACK=0` for git installations (without git it turns updates off), and `FCC_TRUSTED_PROXIES` behind a reverse proxy.
+- Restart the worker after the update. All users have to log in again once.
+- Review existing API tokens and suppression rules. Older tokens without an expiry stay valid until they are revoked (`php bin/user.php tokens`), and older broad rules stay active.
+- Prometheus needs a token with the scope `metrics:read`; `/metrics` is no longer public.
+- Web server, worker and cron must run as the same user, unless the database is group-writable.
 
 Latest release highlights:
-- Matched keywords are highlighted in finding titles and URLs.
-- Waiting, empty and error states in every panel; read-only notes and disabled controls for viewers.
-- Keywords match regardless of case for Turkish, Cyrillic and other non-ASCII text.
-- Targets with a path are scanned themselves; blocked or missing pages are reported as failed instead of clean.
-- 5-part cron expressions are evaluated, and interrupted jobs are recovered while the worker runs.
+- Oversized answers no longer stop the worker, and a job is given up after three interruptions. Targets, keywords and sitemap requests have limits.
+- CSV reports neutralize formulas; XLSX cells are written as text.
+- Findings hidden by suppression rules are stored and counted in scans and reports (`?includeSuppressed=1` lists them). Changes of rules and settings are audited.
+- `Content-Security-Policy` and other security headers, restricted file permissions, and a `.dockerignore` that keeps `.env` and `storage/` out of the image.
+- New settings for limits, sessions, tokens, proxies, audit retention and HSTS, see [Configuration](#configuration).
 
-See [CHANGELOG.md](CHANGELOG.md) for the full list, including known limitations.
+See [CHANGELOG.md](CHANGELOG.md) for the full list and [Security Model](#security-model) for what is covered and what is not.
 
 ## Table of Contents
 
 1. Overview
 2. Screenshots
-3. What Is New in v3.3
-4. What Is New in v3.2
-5. Core Capabilities
-6. Architecture
-7. Requirements
-8. Quick Start
-9. Configuration
-10. Security Model
-11. API Reference
-12. Queue and Worker
-13. Scheduled Scans
-14. Internationalization (10 languages)
-15. Tags
-16. Reporting and Exports
-17. Monitoring and Operations
-18. Automatic Updater
-19. Compatibility and Migration
-20. Testing and CI
-21. Troubleshooting
-22. Changelog and Release Policy
-23. License
+3. What Is New in v3.3.1
+4. What Is New in v3.3
+5. What Is New in v3.2
+6. Core Capabilities
+7. Architecture
+8. Requirements
+9. Quick Start
+10. Configuration
+11. Security Model
+12. API Reference
+13. Queue and Worker
+14. Scheduled Scans
+15. Internationalization (10 languages)
+16. Tags
+17. Reporting and Exports
+18. Monitoring and Operations
+19. Automatic Updater
+20. Compatibility and Migration
+21. Testing and CI
+22. Troubleshooting
+23. Changelog and Release Policy
+24. License
 
 ## Overview
 
@@ -93,6 +103,15 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 ### Mobile
 
 <img src="docs/screenshots/mobile.png" alt="Findings shown as cards on a phone-width screen" width="390">
+
+## What Is New in v3.3.1
+
+- **API tokens**: enforced scopes, `GET /auth/tokens`, `DELETE /auth/tokens/{id}`, 90 days default lifetime
+- **Accounts**: `bin/user.php` for passwords, roles, MFA, tokens and ending all access
+- **Policies and rules**: `DELETE /domain-policies/{id}`, `POST /suppression-rules/{id}/toggle`, hidden findings are counted
+- **Limits**: size of answers, scans, sitemaps and request bodies (`422 limit_exceeded`, `413`)
+- **Monitoring**: `/metrics` needs a login or a `metrics:read` token, `/readyz` returns no queue length
+- **Updater**: approval bound to a commit, verified rollback, no zip archive over a git repository
 
 ## What Is New in v3.3
 
@@ -596,6 +615,8 @@ Checks currently included:
 - file permissions, and the `.htaccess` files if Apache is installed
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
+
+In v3.3.1 it makes 3515 assertions with Chrome and Apache installed. Without them the interface or `.htaccess` test is skipped, and the last line says so.
 
 GitHub Actions CI pipeline:
 

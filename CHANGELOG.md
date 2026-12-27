@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.3.1] - 2026-12-27
 
 Security release. Read "Before you upgrade" first.
 
