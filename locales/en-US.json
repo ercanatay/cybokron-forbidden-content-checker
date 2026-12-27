@@ -204,5 +204,6 @@
     "error.update_approve": "The update could not be approved. Reload the page and try again.",
     "error.update_revoke": "The approval could not be revoked. Reload the page and try again.",
     "error.internal": "An internal error occurred.",
-    "error.unexpected_response": "The server sent an unexpected response."
+    "error.unexpected_response": "The server sent an unexpected response.",
+    "error.limit_exceeded": "The request exceeds a limit. Use fewer or shorter entries."
 }

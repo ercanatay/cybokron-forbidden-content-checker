@@ -204,5 +204,6 @@
     "error.update_approve": "De update kon niet worden goedgekeurd. Laad de pagina opnieuw en probeer het opnieuw.",
     "error.update_revoke": "De goedkeuring kon niet worden ingetrokken. Laad de pagina opnieuw en probeer het opnieuw.",
     "error.internal": "Er is een interne fout opgetreden.",
-    "error.unexpected_response": "De server heeft een onverwacht antwoord gestuurd."
+    "error.unexpected_response": "De server heeft een onverwacht antwoord gestuurd.",
+    "error.limit_exceeded": "De aanvraag overschrijdt een limiet. Gebruik minder of kortere items."
 }

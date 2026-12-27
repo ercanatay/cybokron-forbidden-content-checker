@@ -235,6 +235,7 @@
     rate_limited: "error.rate_limited",
     validation_error: "error.validation",
     not_found: "error.not_found",
+    limit_exceeded: "error.limit_exceeded",
     scan_create_failed: "error.scan_create_failed",
     sitemap_discovery_failed: "error.sitemap_failed",
     bulk_import_failed: "error.bulk_import_failed",

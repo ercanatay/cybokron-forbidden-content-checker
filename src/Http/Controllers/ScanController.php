@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -24,14 +25,16 @@ final class ScanController extends ApiController
 
         $payload = $request->json();
         try {
-            $job = $this->app->scan()->createScanJob((int) $user['id'], $payload);
             $sync = (bool) ($payload['sync'] ?? false);
+            $job = $this->app->scan()->createScanJob((int) $user['id'], $payload, $sync);
 
             if ($sync) {
                 $job = $this->app->scan()->processScanJob((int) $job['id'], 'api-sync');
             }
 
             Response::envelopeSuccess(['scan' => $job], ['queued' => !$sync], 201);
+        } catch (LimitExceededException $e) {
+            $this->limitExceeded($e, $locale);
         } catch (\Throwable $e) {
             Response::envelopeError(
                 'scan_create_failed',

@@ -7,6 +7,7 @@ namespace ForbiddenChecker\Tests;
 use ForbiddenChecker\App;
 use ForbiddenChecker\Config;
 use ForbiddenChecker\Domain\Scan\DomainPolicy;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 
 /**
  * Runs the real scan, schedule, sitemap and webhook code against a local fixture site.
@@ -38,6 +39,8 @@ final class ScanPipelineTest extends TestCase
         $this->testCircuitBreakerUsesUtc();
         $this->testDomainPolicyCoversEveryRequest();
         $this->testSitemapRedirect();
+        $this->testSitemapRequestsAreLimited();
+        $this->testScanLimits();
         $this->testWebhook();
         $this->testPrivateNetworkIsBlocked();
     }
@@ -272,6 +275,57 @@ final class ScanPipelineTest extends TestCase
         $this->assertSame(['https://example.com/a', 'https://example.com/b'], $result['urls']);
     }
 
+    private function testSitemapRequestsAreLimited(): void
+    {
+        $log = $this->tmpDir() . '/hosts';
+        file_put_contents($this->tmpDir() . '/sitemap-index', '1');
+
+        @unlink($log);
+        $result = $this->app->sitemapDiscovery()->discover($this->site);
+        $this->assertSame(50, count(file($log) ?: []), 'An index with 1000 entries must not cause 1000 requests.');
+        $this->assertTrue(count($result['errors']) <= 52);
+        $this->assertTrue(str_contains(implode(' ', $result['errors']), 'the limit of 50 requests'));
+        $this->assertTrue(!str_contains((string) file_get_contents($log), 'localhost'), 'Sitemaps of other sites are not read.');
+        $this->assertTrue(in_array('Sitemaps on other sites were skipped.', $result['errors'], true));
+
+        unlink($this->tmpDir() . '/sitemap-index');
+        $this->assertTrue(DomainPolicy::isSameSite('maps.example.com', 'www.example.com', true) && !DomainPolicy::isSameSite('notexample.com', 'example.com', true));
+    }
+
+    private function testScanLimits(): void
+    {
+        $scans = $this->app->scan();
+        $targets = static fn (int $count): array => array_map(static fn (int $i): string => "t$i.example", range(1, $count));
+        $keywords = static fn (int $count): array => array_map(static fn (int $i): string => "k$i", range(1, $count));
+        $limit = function (callable $callback): ?string {
+            try {
+                $callback();
+            } catch (LimitExceededException $e) {
+                return $e->field;
+            }
+            return null;
+        };
+        $create = fn (array $payload, bool $interactive = false): ?string => $limit(fn () => $scans->createScanJob(1, $payload + ['sync' => true], $interactive));
+
+        $jobs = (int) $this->app->pdo()->query('SELECT COUNT(*) FROM scan_jobs')->fetchColumn();
+        $this->assertSame('targets', $create(['targets' => $targets(1001), 'keywords' => ['x']]));
+        $this->assertSame('keywords', $create(['targets' => ['a.example'], 'keywords' => $keywords(101)]));
+        $this->assertSame('checks', $create(['targets' => $targets(1000), 'keywords' => $keywords(11)]));
+        $this->assertSame('syncChecks', $create(['targets' => $targets(51), 'keywords' => ['x']], true));
+        $this->assertSame('targetLength', $create(['targets' => ['a.example/' . str_repeat('x', 3000)], 'keywords' => ['x']]));
+        $this->assertSame('keywordLength', $create(['targets' => ['a.example'], 'keywords' => [str_repeat('x', 501)]]));
+        $this->assertSame('targets', $limit(fn () => $this->app->schedules()->createSchedule(1, ['name' => 'n', 'targets' => $targets(1001), 'keywords' => ['x'], 'cron' => 'daily'])));
+        $this->assertSame($jobs, (int) $this->app->pdo()->query('SELECT COUNT(*) FROM scan_jobs')->fetchColumn(), 'A refused scan leaves no job.');
+        $this->assertSame(null, $create(['targets' => $targets(1000), 'keywords' => $keywords(10)]), 'The limits themselves are allowed.');
+
+        $queue = fn (): ?string => $limit(fn () => $scans->createScanJob(1, ['targets' => ['a.example'], 'keywords' => ['x']]));
+        for ($i = 0; $i < 100; $i++) {
+            $this->assertSame(null, $queue());
+        }
+        $this->assertSame('queuedScans', $queue());
+        $this->app->pdo()->exec("DELETE FROM scan_jobs WHERE status IN ('queued', 'pending')");
+    }
+
     private function testWebhook(): void
     {
         $this->app->pdo()->prepare('INSERT INTO webhooks (url) VALUES (?)')->execute([$this->site . '/webhook']);
@@ -343,6 +397,13 @@ final class ScanPipelineTest extends TestCase
         if (\$elsewhere !== '' && \$path === '/' && (\$_GET['s'] ?? '') === 'paged') { echo '<a rel="next" href="' . \$elsewhere . '/">paged?</a>'; return; }
         if (\$elsewhere !== '' && \$path === '/sitemap.xml') {
             echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>' . \$elsewhere . '/wp-sitemap.xml</loc></sitemap></sitemapindex>';
+            return;
+        }
+        if (is_file($dir . '/sitemap-index')) {
+            if (\$path !== '/sitemap.xml') { http_response_code(404); return; }
+            echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>http://localhost:' . \$_SERVER['SERVER_PORT'] . '/x.xml</loc></sitemap>';
+            for (\$i = 0; \$i < 1000; \$i++) { echo '<sitemap><loc>http://' . \$_SERVER['HTTP_HOST'] . '/child-' . \$i . '.xml</loc></sitemap>'; }
+            echo '</sitemapindex>';
             return;
         }
         if (is_file($dir . '/blocked')) { http_response_code(403); echo 'Forbidden'; return; }

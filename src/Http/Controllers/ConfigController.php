@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Http\Controllers;
 
 use ForbiddenChecker\Domain\Scan\DomainPolicy;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -169,6 +170,13 @@ final class ConfigController extends ApiController
             return;
         }
 
+        try {
+            $this->app->scan()->limits()->check([], array_values($keywords));
+        } catch (LimitExceededException $e) {
+            $this->limitExceeded($e, $locale);
+            return;
+        }
+
         $stmt = $this->app->pdo()->prepare(
             "INSERT INTO scan_profiles (name, keywords_json, options_json, created_by, created_at)
              VALUES (:name, :keywords_json, :options_json, :created_by, datetime('now'))"
@@ -222,6 +230,13 @@ final class ConfigController extends ApiController
 
         if ($name === '' || !is_array($terms) || count($terms) === 0) {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
+            return;
+        }
+
+        try {
+            $this->app->scan()->limits()->check([], array_column($terms, 'keyword'));
+        } catch (LimitExceededException $e) {
+            $this->limitExceeded($e, $locale);
             return;
         }
 

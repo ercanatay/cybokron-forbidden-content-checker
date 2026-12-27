@@ -6,6 +6,9 @@ namespace ForbiddenChecker\Http;
 
 final class Request
 {
+    /** Enough for 1000 long URLs in a bulk import. */
+    public const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
     /** @var array<string, mixed>|null */
     private ?array $jsonCache = null;
 
@@ -21,7 +24,7 @@ final class Request
 
     public static function fromGlobals(): self
     {
-        return new self($_SERVER, $_GET, $_POST, $_COOKIE, $_FILES, file_get_contents('php://input') ?: '');
+        return new self($_SERVER, $_GET, $_POST, $_COOKIE, $_FILES, file_get_contents('php://input', false, null, 0, self::MAX_BODY_BYTES + 1) ?: '');
     }
 
     public function method(): string
@@ -89,6 +92,11 @@ final class Request
         $this->jsonCache = is_array($decoded) ? $decoded : [];
 
         return $this->jsonCache;
+    }
+
+    public function isBodyLargerThan(int $bytes): bool
+    {
+        return strlen($this->rawBody) > $bytes;
     }
 
     public function body(): string

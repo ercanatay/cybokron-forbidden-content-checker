@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Http\Controllers;
 
 use ForbiddenChecker\App;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -100,6 +101,18 @@ abstract class ApiController
         );
 
         return false;
+    }
+
+    protected function limitExceeded(LimitExceededException $e, string $locale): void
+    {
+        Response::envelopeError(
+            'limit_exceeded',
+            $this->app->translator()->t('error.limit_exceeded', $locale),
+            $locale,
+            Utils::traceId(),
+            ['field' => $e->field, 'limit' => $e->limit],
+            422
+        );
     }
 
     /**

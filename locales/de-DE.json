@@ -204,5 +204,6 @@
     "error.update_approve": "Das Update konnte nicht genehmigt werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
     "error.update_revoke": "Die Genehmigung konnte nicht widerrufen werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
     "error.internal": "Ein interner Fehler ist aufgetreten.",
-    "error.unexpected_response": "Der Server hat eine unerwartete Antwort gesendet."
+    "error.unexpected_response": "Der Server hat eine unerwartete Antwort gesendet.",
+    "error.limit_exceeded": "Die Anfrage überschreitet ein Limit. Verwenden Sie weniger oder kürzere Einträge."
 }

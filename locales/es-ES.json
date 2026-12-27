@@ -204,5 +204,6 @@
     "error.update_approve": "No se pudo aprobar la actualización. Recarga la página e inténtalo de nuevo.",
     "error.update_revoke": "No se pudo revocar la aprobación. Recarga la página e inténtalo de nuevo.",
     "error.internal": "Se produjo un error interno.",
-    "error.unexpected_response": "El servidor envió una respuesta inesperada."
+    "error.unexpected_response": "El servidor envió una respuesta inesperada.",
+    "error.limit_exceeded": "La solicitud supera un límite. Usa menos entradas o entradas más cortas."
 }

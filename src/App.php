@@ -13,6 +13,7 @@ use ForbiddenChecker\Domain\I18n\Translator;
 use ForbiddenChecker\Domain\Scan\BulkImportService;
 use ForbiddenChecker\Domain\Scan\DomainPolicy;
 use ForbiddenChecker\Domain\Scan\ResultScorer;
+use ForbiddenChecker\Domain\Scan\ScanLimits;
 use ForbiddenChecker\Domain\Scan\ScanService;
 use ForbiddenChecker\Domain\Scan\Scanner;
 use ForbiddenChecker\Domain\Scan\ScheduleService;
@@ -124,13 +125,20 @@ final class App
                 (string) $config['email_from']
             ),
             new TrendService($this->db->pdo()),
-            $this->logger
+            $this->logger,
+            new ScanLimits(
+                (int) $config['max_targets_per_scan'],
+                (int) $config['max_keywords_per_scan'],
+                (int) $config['max_checks_per_scan'],
+                (int) $config['max_checks_per_sync_scan'],
+                (int) $config['max_queued_scans_per_user']
+            )
         );
         $this->scanService = $scanService;
 
         $this->tagService = new TagService($this->db->pdo());
         $this->scheduleService = new ScheduleService($this->db->pdo(), $this->scanService, $this->logger);
-        $this->sitemapDiscovery = new SitemapDiscovery($httpClient, $urlNormalizer, $this->logger, (int) $config['max_sitemap_bytes']);
+        $this->sitemapDiscovery = new SitemapDiscovery($httpClient, $urlNormalizer, $this->logger, (int) $config['max_sitemap_bytes'], (int) $config['max_sitemap_requests']);
         $this->bulkImportService = new BulkImportService($urlNormalizer);
         $this->dashboardService = new DashboardService($this->db->pdo());
 

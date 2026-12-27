@@ -56,12 +56,19 @@ final class DomainPolicy
         return !$lists['restricted'] || array_intersect([$host, 'www.' . $host, self::withoutWww($host)], $lists['allow']) !== [];
     }
 
-    public static function isSameSite(string $hostA, string $hostB): bool
+    /**
+     * @param bool $subdomains Whether subdomains of the site belong to it
+     */
+    public static function isSameSite(string $host, string $site, bool $subdomains = false): bool
     {
-        $a = HostName::canonical($hostA);
-        $b = HostName::canonical($hostB);
+        $host = HostName::canonical($host);
+        $site = HostName::canonical($site);
+        if ($host === null || $site === null) {
+            return false;
+        }
+        $site = self::withoutWww($site);
 
-        return $a !== null && $b !== null && self::withoutWww($a) === self::withoutWww($b);
+        return self::withoutWww($host) === $site || ($subdomains && str_ends_with($host, '.' . $site));
     }
 
     /** Worker processes are long-lived; called before every job. */

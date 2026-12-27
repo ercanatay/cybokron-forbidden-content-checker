@@ -25,6 +25,14 @@ final class QueueService
         $stmt->execute([':id' => $scanJobId]);
     }
 
+    public function countWaiting(int $userId): int
+    {
+        $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM scan_jobs WHERE created_by = :id AND status = 'queued'");
+        $stmt->execute([':id' => $userId]);
+
+        return (int) $stmt->fetchAll(PDO::FETCH_COLUMN)[0];
+    }
+
     /**
      * Puts interrupted jobs back into the queue, or fails them after MAX_ATTEMPTS.
      *

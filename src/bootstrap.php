@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use ForbiddenChecker\App;
 use ForbiddenChecker\Config;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Controllers\AuthController;
 use ForbiddenChecker\Http\Controllers\ConfigController;
 use ForbiddenChecker\Http\Controllers\HealthController;
@@ -205,12 +206,17 @@ function fcc_legacy_scan_response(?array $legacyInput = null): void
 
     $legacyUserId = (int) $user['id'];
 
-    $scan = $app->scan()->createScanJob($legacyUserId, [
-        'targets' => [$domain],
-        'keywords' => $keywords,
-        'sync' => true,
-        'keywordMode' => 'exact',
-    ]);
+    try {
+        $scan = $app->scan()->createScanJob($legacyUserId, [
+            'targets' => [$domain],
+            'keywords' => $keywords,
+            'sync' => true,
+            'keywordMode' => 'exact',
+        ], true);
+    } catch (LimitExceededException $e) {
+        Response::json(['error' => $e->getMessage()], 422);
+        return;
+    }
     $job = $app->scan()->processScanJob((int) $scan['id'], 'compat-shim');
 
     $results = $app->scan()->getScanResults((int) $job['id']);

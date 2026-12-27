@@ -22,15 +22,23 @@ final class ScanService
         private readonly QueueService $queueService,
         private readonly NotificationService $notificationService,
         private readonly TrendService $trendService,
-        private readonly Logger $logger
+        private readonly Logger $logger,
+        private readonly ScanLimits $limits = new ScanLimits()
     ) {
+    }
+
+    public function limits(): ScanLimits
+    {
+        return $this->limits;
     }
 
     /**
      * @param array<string, mixed> $payload
+     * @param bool $interactive The caller processes the job while a web request waits
      * @return array<string, mixed>
+     * @throws LimitExceededException
      */
-    public function createScanJob(int $userId, array $payload): array
+    public function createScanJob(int $userId, array $payload, bool $interactive = false): array
     {
         $targets = $this->normalizeTargets($payload['targets'] ?? []);
         if (count($targets) === 0) {
@@ -44,6 +52,11 @@ final class ScanService
         [$keywords, $excludeKeywords] = $this->resolveKeywords($payload);
         if (count($keywords) === 0) {
             throw new \RuntimeException('At least one keyword is required after exclusions.');
+        }
+
+        $this->limits->check(array_column($targets, 'raw'), $keywords, $excludeKeywords, $interactive);
+        if (!($payload['sync'] ?? false) && $this->queueService->countWaiting($userId) >= $this->limits->queuedPerUser) {
+            throw new LimitExceededException('queuedScans', $this->limits->queuedPerUser);
         }
 
         $keywordMode = (string) ($payload['keywordMode'] ?? 'exact');

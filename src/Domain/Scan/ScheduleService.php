@@ -45,6 +45,9 @@ final class ScheduleService
             throw new \RuntimeException('Invalid cron expression. Use: hourly, daily, weekly, monthly, or a 5-part cron expression.');
         }
 
+        // A schedule beyond the limits would fail at every run.
+        $this->scanService->limits()->check($targets, $keywords, is_array($excludeKeywords) ? $excludeKeywords : []);
+
         $nextRun = $this->calculateNextRun($cron);
 
         $stmt = $this->pdo->prepare(

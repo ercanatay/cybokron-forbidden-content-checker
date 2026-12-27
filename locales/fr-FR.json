@@ -204,5 +204,6 @@
     "error.update_approve": "La mise à jour n'a pas pu être approuvée. Rechargez la page et réessayez.",
     "error.update_revoke": "L'approbation n'a pas pu être révoquée. Rechargez la page et réessayez.",
     "error.internal": "Une erreur interne s'est produite.",
-    "error.unexpected_response": "Le serveur a envoyé une réponse inattendue."
+    "error.unexpected_response": "Le serveur a envoyé une réponse inattendue.",
+    "error.limit_exceeded": "La requête dépasse une limite. Utilisez moins d'entrées ou des entrées plus courtes."
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -229,6 +230,8 @@ final class FeatureController extends ApiController
         try {
             $schedule = $this->app->schedules()->createSchedule((int) $user['id'], $payload);
             Response::envelopeSuccess(['schedule' => $schedule], [], 201);
+        } catch (LimitExceededException $e) {
+            $this->limitExceeded($e, $locale);
         } catch (\Throwable $e) {
             Response::envelopeError(
                 'schedule_create_failed',

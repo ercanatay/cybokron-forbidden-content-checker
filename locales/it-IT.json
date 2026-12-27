@@ -204,5 +204,6 @@
     "error.update_approve": "Impossibile approvare l'aggiornamento. Ricarica la pagina e riprova.",
     "error.update_revoke": "Impossibile revocare l'approvazione. Ricarica la pagina e riprova.",
     "error.internal": "Si è verificato un errore interno.",
-    "error.unexpected_response": "Il server ha inviato una risposta inattesa."
+    "error.unexpected_response": "Il server ha inviato una risposta inattesa.",
+    "error.limit_exceeded": "La richiesta supera un limite. Usa voci in numero inferiore o più brevi."
 }

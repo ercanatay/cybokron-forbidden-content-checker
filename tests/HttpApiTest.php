@@ -79,6 +79,14 @@ final class HttpApiTest extends TestCase
         $this->assertSame(200, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
         $this->assertSame(404, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
 
+        // Limits are named; an oversized body is not even parsed.
+        foreach ([['sync' => true, 'field' => 'syncChecks', 'count' => 51], ['sync' => false, 'field' => 'targets', 'count' => 1001]] as $case) {
+            $targets = array_map(static fn (int $i): string => "t$i.example", range(1, $case['count']));
+            $refused = $this->request('POST', '/api/v1/scans', ['targets' => $targets, 'keywords' => ['x'], 'sync' => $case['sync']], $bearer);
+            $this->assertSame([422, 'limit_exceeded', $case['field']], [$refused['status'], $refused['json']['error']['code'], $refused['json']['error']['details']['field']]);
+        }
+        $this->assertSame(413, $this->request('POST', '/api/v1/scans', ['targets' => [str_repeat('x', 2100000)]], $bearer)['status']);
+
         // Unexpected failures keep the JSON envelope.
         $pdo->exec('ALTER TABLE tags RENAME TO tags_moved; CREATE TABLE tags (broken TEXT)');
         $error = $this->request('GET', '/api/v1/tags', null, $bearer);
