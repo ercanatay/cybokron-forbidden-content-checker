@@ -40,6 +40,7 @@ putenv('FCC_ADMIN_PASSWORD=Test-Admin-Password-1!');
 
 $tests = [
     ForbiddenChecker\Tests\ConfigTest::class,
+    ForbiddenChecker\Tests\RepositoryTest::class,
     ForbiddenChecker\Tests\UrlNormalizerTest::class,
     ForbiddenChecker\Tests\LocaleCompletenessTest::class,
     ForbiddenChecker\Tests\UiAssetsTest::class,
