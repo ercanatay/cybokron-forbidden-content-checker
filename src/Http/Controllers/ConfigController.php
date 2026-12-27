@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Scan\DomainPolicy;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -35,9 +36,9 @@ final class ConfigController extends ApiController
 
         $payload = $request->json();
         $listType = strtolower(trim((string) ($payload['listType'] ?? '')));
-        $domain = strtolower(trim((string) ($payload['domain'] ?? '')));
+        $domain = DomainPolicy::hostOf((string) ($payload['domain'] ?? ''));
 
-        if (!in_array($listType, ['allow', 'deny'], true) || $domain === '') {
+        if (!in_array($listType, ['allow', 'deny'], true) || $domain === null) {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
             return;
         }
@@ -52,7 +53,32 @@ final class ConfigController extends ApiController
             ':created_by' => (int) $user['id'],
         ]);
 
-        Response::envelopeSuccess(['id' => (int) $this->app->pdo()->lastInsertId()], [], 201);
+        Response::envelopeSuccess(['id' => (int) $this->app->pdo()->lastInsertId(), 'domain' => $domain], [], 201);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function deleteDomainPolicy(Request $request, array $params): void
+    {
+        $user = $this->requireAuth($request, ['admin']);
+        if (!$user) {
+            return;
+        }
+
+        $locale = $this->app->translator()->resolveLocale($request, $user['locale'] ?? null);
+        if (!$this->requireCsrf($request, $locale)) {
+            return;
+        }
+
+        $stmt = $this->app->pdo()->prepare('DELETE FROM domain_policies WHERE id = :id');
+        $stmt->execute([':id' => (int) ($params['id'] ?? 0)]);
+        if ($stmt->rowCount() === 0) {
+            Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+
+        Response::envelopeSuccess(['deleted' => true]);
     }
 
     public function listSuppressionRules(Request $request): void

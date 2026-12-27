@@ -428,7 +428,8 @@ final class Scanner
                 continue;
             }
             $resolved = $this->urlNormalizer->resolveUrl($baseUrl, $value);
-            if ($resolved !== null) {
+            // The next page of a site is on that site. Anything else would let it choose what is scanned.
+            if ($resolved !== null && DomainPolicy::isSameSite((string) parse_url($resolved, PHP_URL_HOST), (string) parse_url($baseUrl, PHP_URL_HOST))) {
                 return $resolved;
             }
         }

@@ -8,18 +8,17 @@ use ForbiddenChecker\Domain\Analytics\TrendService;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
+use ForbiddenChecker\Support\HostName;
 use ForbiddenChecker\Support\Utils;
 use PDO;
 
 final class ScanService
 {
-    /** @var array{allow: array<int, string>, deny: array<int, string>}|null Cached domain policies to avoid per-target DB queries */
-    private ?array $domainPoliciesCache = null;
-
     public function __construct(
         private readonly PDO $pdo,
         private readonly Scanner $scanner,
         private readonly UrlNormalizer $urlNormalizer,
+        private readonly DomainPolicy $domainPolicy,
         private readonly QueueService $queueService,
         private readonly NotificationService $notificationService,
         private readonly TrendService $trendService,
@@ -169,7 +168,7 @@ final class ScanService
         $this->pdo->prepare('DELETE FROM scan_results WHERE scan_job_id = :id')->execute([':id' => $scanJobId]);
 
         // Worker processes are long-lived; reset per-job caches to avoid stale policy/rule data.
-        $this->domainPoliciesCache = null;
+        $this->domainPolicy->clearCache();
         $this->scanner->clearRuntimeCaches();
 
         $keywords = is_array($job['keywords']) ? $job['keywords'] : [];
@@ -204,8 +203,9 @@ final class ScanService
             $normalizedTarget = (string) ($targetRow['normalized_target'] ?? '');
             $baseUrl = $this->urlNormalizer->baseUrl($normalizedTarget);
             $domain = $baseUrl ? (string) parse_url($baseUrl, PHP_URL_HOST) : '';
+            $domain = HostName::canonical($domain) ?? $domain;
 
-            if (!$this->isDomainAllowed($domain)) {
+            if (!$this->domainPolicy->isAllowed($domain)) {
                 $this->insertScanResult($scanJobId, (string) $targetRow['raw_target'], $baseUrl, 'cancelled', 'domain_policy_blocked', 'Target blocked by allowlist/denylist policy.', []);
                 $summary['cancelled']++;
                 continue;
@@ -550,58 +550,6 @@ final class ScanService
         }
 
         return array_values($unique);
-    }
-
-    /**
-     * Loads and caches domain policies (allow/deny lists) from the database.
-     * Policies are stable during a scan run, so a single query replaces O(T)
-     * queries where T = number of targets.
-     *
-     * @return array{allow: array<int, string>, deny: array<int, string>}
-     */
-    private function loadDomainPolicies(): array
-    {
-        if ($this->domainPoliciesCache !== null) {
-            return $this->domainPoliciesCache;
-        }
-
-        $stmt = $this->pdo->query("SELECT list_type, domain FROM domain_policies");
-        $rows = $stmt->fetchAll() ?: [];
-
-        $allow = [];
-        $deny = [];
-        foreach ($rows as $row) {
-            $d = strtolower((string) ($row['domain'] ?? ''));
-            if ((string) ($row['list_type'] ?? '') === 'allow') {
-                $allow[] = $d;
-            } else {
-                $deny[] = $d;
-            }
-        }
-
-        $this->domainPoliciesCache = ['allow' => $allow, 'deny' => $deny];
-
-        return $this->domainPoliciesCache;
-    }
-
-    private function isDomainAllowed(string $domain): bool
-    {
-        if ($domain === '') {
-            return false;
-        }
-
-        $policies = $this->loadDomainPolicies();
-        $lowerDomain = strtolower($domain);
-
-        // If an allowlist exists, the domain must be on it
-        if (count($policies['allow']) > 0) {
-            if (!in_array($lowerDomain, $policies['allow'], true)) {
-                return false;
-            }
-        }
-
-        // Domain must not be on the denylist
-        return !in_array($lowerDomain, $policies['deny'], true);
     }
 
     private function isCircuitOpen(string $domain): bool

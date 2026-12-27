@@ -71,6 +71,14 @@ final class HttpApiTest extends TestCase
         $this->assertSame(200, $this->request('POST', "/api/v1/scans/$scanId/cancel", [], $bearer)['status']);
         $this->assertSame(409, $this->request('POST', "/api/v1/scans/$scanId/cancel", [], $bearer)['status']);
 
+        foreach (['*.example.com', 'https://example.com/path', 'a b'] as $invalid) {
+            $this->assertSame(422, $this->request('POST', '/api/v1/domain-policies', ['listType' => 'deny', 'domain' => $invalid], $session)['status'], $invalid);
+        }
+        $policy = $this->request('POST', '/api/v1/domain-policies', ['listType' => 'deny', 'domain' => 'https://Example.com/'], $session)['json']['data'];
+        $this->assertSame('example.com', $policy['domain'], 'The stored host is the one that is compared.');
+        $this->assertSame(200, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
+        $this->assertSame(404, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
+
         // Unexpected failures keep the JSON envelope.
         $pdo->exec('ALTER TABLE tags RENAME TO tags_moved; CREATE TABLE tags (broken TEXT)');
         $error = $this->request('GET', '/api/v1/tags', null, $bearer);

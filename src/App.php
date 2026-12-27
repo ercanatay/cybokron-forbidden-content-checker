@@ -11,6 +11,7 @@ use ForbiddenChecker\Domain\Auth\TotpService;
 use ForbiddenChecker\Domain\Auth\UserService;
 use ForbiddenChecker\Domain\I18n\Translator;
 use ForbiddenChecker\Domain\Scan\BulkImportService;
+use ForbiddenChecker\Domain\Scan\DomainPolicy;
 use ForbiddenChecker\Domain\Scan\ResultScorer;
 use ForbiddenChecker\Domain\Scan\ScanService;
 use ForbiddenChecker\Domain\Scan\Scanner;
@@ -94,7 +95,12 @@ final class App
         $this->userService = new UserService($this->db->pdo(), $this->authService);
 
         $urlNormalizer = new UrlNormalizer();
-        $httpClient = new SafeHttpClient(new SsrfGuard((bool) $config['allow_private_network']), (int) $config['request_timeout']);
+        $domainPolicy = new DomainPolicy($this->db->pdo());
+        $httpClient = new SafeHttpClient(
+            new SsrfGuard((bool) $config['allow_private_network']),
+            (int) $config['request_timeout'],
+            $domainPolicy->isAllowed(...)
+        );
         $scanService = new ScanService(
             $this->db->pdo(),
             new Scanner(
@@ -108,6 +114,7 @@ final class App
                 (int) $config['max_response_bytes']
             ),
             $urlNormalizer,
+            $domainPolicy,
             $this->queueService,
             new NotificationService(
                 $this->db->pdo(),

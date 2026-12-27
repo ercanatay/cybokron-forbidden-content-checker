@@ -4,17 +4,25 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Infrastructure\Security;
 
+use Closure;
+
 /**
- * The only way to request a scanned site. Every hop is checked by the SSRF guard and connects to
- * exactly the address that was checked.
+ * The only way to request a scanned site. Every hop is checked by the SSRF guard and the domain
+ * policy, and connects to exactly the address that was checked.
  */
 final class SafeHttpClient
 {
     private const MAX_REDIRECTS = 5;
     private const MAX_HEADER_BYTES = 65536;
 
-    public function __construct(private readonly SsrfGuard $ssrfGuard, private readonly int $timeout)
-    {
+    /**
+     * @param Closure(string): bool|null $isHostAllowed Domain policy, asked with the canonical host
+     */
+    public function __construct(
+        private readonly SsrfGuard $ssrfGuard,
+        private readonly int $timeout,
+        private readonly ?Closure $isHostAllowed = null
+    ) {
     }
 
     /**
@@ -31,6 +39,10 @@ final class SafeHttpClient
                 $target = $this->ssrfGuard->validateAndResolve($url);
             } catch (\RuntimeException $e) {
                 return $this->failure(($hop === 0 ? 'SSRF_BLOCK: ' : 'SSRF_BLOCK_REDIRECT: ') . $e->getMessage(), false);
+            }
+
+            if ($this->isHostAllowed !== null && !($this->isHostAllowed)($target['host'])) {
+                return $this->failure('POLICY_BLOCK: ' . $target['host'] . ' is not allowed by the domain policy.', false);
             }
 
             [$response, $location] = $this->request($target, $maxBytes, $userAgent);

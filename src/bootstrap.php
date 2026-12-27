@@ -100,6 +100,7 @@ function fcc_bootstrap(): array
 
     $router->add('GET', '/api/v1/domain-policies', [$configController, 'listDomainPolicies']);
     $router->add('POST', '/api/v1/domain-policies', [$configController, 'upsertDomainPolicy']);
+    $router->add('DELETE', '/api/v1/domain-policies/{id}', [$configController, 'deleteDomainPolicy']);
     $router->add('GET', '/api/v1/suppression-rules', [$configController, 'listSuppressionRules']);
     $router->add('POST', '/api/v1/suppression-rules', [$configController, 'createSuppressionRule']);
     $router->add('GET', '/api/v1/scan-profiles', [$configController, 'listScanProfiles']);

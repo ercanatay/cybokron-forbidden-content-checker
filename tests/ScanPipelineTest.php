@@ -6,6 +6,7 @@ namespace ForbiddenChecker\Tests;
 
 use ForbiddenChecker\App;
 use ForbiddenChecker\Config;
+use ForbiddenChecker\Domain\Scan\DomainPolicy;
 
 /**
  * Runs the real scan, schedule, sitemap and webhook code against a local fixture site.
@@ -35,6 +36,7 @@ final class ScanPipelineTest extends TestCase
         $this->testSyncJobsAreNotQueued();
         $this->testSchedules();
         $this->testCircuitBreakerUsesUtc();
+        $this->testDomainPolicyCoversEveryRequest();
         $this->testSitemapRedirect();
         $this->testWebhook();
         $this->testPrivateNetworkIsBlocked();
@@ -207,6 +209,62 @@ final class ScanPipelineTest extends TestCase
         $this->assertSame('cancelled', $status, 'An open circuit should block regardless of the PHP time zone.');
     }
 
+    /** "localhost" is the forbidden site; it is the same server under another name. */
+    private function testDomainPolicyCoversEveryRequest(): void
+    {
+        $pdo = $this->app->pdo();
+        $forbidden = str_replace('127.0.0.1', 'localhost', $this->site);
+        $visited = function (): bool {
+            $log = $this->tmpDir() . '/hosts';
+            $hosts = is_file($log) ? (string) file_get_contents($log) : '';
+            @unlink($log);
+            return str_contains($hosts, 'localhost');
+        };
+        $visited();
+        file_put_contents($this->tmpDir() . '/elsewhere', $forbidden);
+
+        // rel=next must stay on the site, with or without a policy.
+        $this->scan(['targets' => [$this->site . '/'], 'keywords' => ['paged'], 'maxPages' => 3]);
+        $this->assertSame(false, $visited(), 'The next page of a site is not on another site.');
+
+        foreach ([['deny', 'localhost'], ['allow', $this->site]] as [$type, $entry]) {
+            $pdo->prepare("INSERT INTO domain_policies (list_type, domain, created_by, created_at) VALUES (?, ?, 1, datetime('now'))")->execute([$type, $entry]);
+
+            $scan = $this->scan(['targets' => [$this->site . '/elsewhere'], 'keywords' => ['item']]);
+            $this->assertTrue(str_contains((string) $this->app->scan()->getScanResults((int) $scan['id'])[0]['error_message'], 'POLICY_BLOCK'));
+            $this->resetCircuit();
+            foreach (['localhost', 'LOCALHOST.', 'sub.localhost'] as $host) {
+                $scan = $this->scan(['targets' => [str_replace('localhost', $host, $forbidden)], 'keywords' => ['item']]);
+                $this->assertSame('cancelled', $scan['status'], $type . ' list: ' . $host);
+            }
+            $this->assertSame([], $this->app->sitemapDiscovery()->discover($forbidden)['urls']);
+            $this->assertSame([], $this->app->sitemapDiscovery()->discover($this->site . '/sitemaps-elsewhere')['urls']);
+
+            $this->assertSame(false, $visited(), $type . ' list: the forbidden site must not be requested.');
+            $this->assertSame('completed', $this->scan(['keywords' => ['item']])['status'], 'Other sites stay available.');
+            $visited();
+            $pdo->exec('DELETE FROM domain_policies');
+        }
+        unlink($this->tmpDir() . '/elsewhere');
+
+        $policy = static function (array $rows) use ($pdo): DomainPolicy {
+            $pdo->exec('DELETE FROM domain_policies');
+            foreach ($rows as [$type, $domain]) {
+                $pdo->prepare("INSERT INTO domain_policies (list_type, domain, created_by, created_at) VALUES (?, ?, 1, datetime('now'))")->execute([$type, $domain]);
+            }
+            return new DomainPolicy($pdo);
+        };
+        $deny = $policy([['deny', 'https://Müller.example/'], ['deny', '127.0.0.1']]);
+        foreach (['xn--mller-kva.example', 'a.müller.example', '2130706433'] as $host) {
+            $this->assertSame(false, $deny->isAllowed($host), $host);
+        }
+        $this->assertTrue($deny->isAllowed('notxn--mller-kva.example'));
+        $allow = $policy([['allow', 'example.com'], ['allow', '*.broken']]);
+        $this->assertSame([true, true, false, false], array_map($allow->isAllowed(...), ['example.com', 'www.example.com', 'evil.example.com', 'example.org']));
+        $this->assertSame(false, $policy([['allow', '*.broken']])->isAllowed('example.com'), 'A broken entry must not open the list.');
+        $pdo->exec('DELETE FROM domain_policies');
+    }
+
     private function testSitemapRedirect(): void
     {
         $result = $this->app->sitemapDiscovery()->discover($this->site);
@@ -279,6 +337,14 @@ final class ScanPipelineTest extends TestCase
         return <<<PHP
         <?php
         \$path = parse_url(\$_SERVER['REQUEST_URI'], PHP_URL_PATH);
+        file_put_contents($dir . '/hosts', \$_SERVER['HTTP_HOST'] . "\n", FILE_APPEND);
+        \$elsewhere = is_file($dir . '/elsewhere') ? file_get_contents($dir . '/elsewhere') : '';
+        if (\$elsewhere !== '' && \$path === '/elsewhere') { header('Location: ' . \$elsewhere . '/', true, 302); return; }
+        if (\$elsewhere !== '' && \$path === '/' && (\$_GET['s'] ?? '') === 'paged') { echo '<a rel="next" href="' . \$elsewhere . '/">paged?</a>'; return; }
+        if (\$elsewhere !== '' && \$path === '/sitemap.xml') {
+            echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>' . \$elsewhere . '/wp-sitemap.xml</loc></sitemap></sitemapindex>';
+            return;
+        }
         if (is_file($dir . '/blocked')) { http_response_code(403); echo 'Forbidden'; return; }
         if (\$path === '/webhook') { file_put_contents($webhookLog, file_get_contents('php://input')); return; }
         if (\$path === '/sitemap.xml') { header('Location: /wp-sitemap.xml', true, 302); return; }
