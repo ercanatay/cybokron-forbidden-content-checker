@@ -392,6 +392,9 @@
       }
       painted = `${waiting} ${disabled}`;
       btn.disabled = disabled;
+      // Keeps its width while it waits, so the controls next to it stay in place.
+      const { width } = btn.getBoundingClientRect();
+      btn.style.minWidth = waiting && width ? `min(${width}px, 100vw - 64px)` : "";
       if (waiting) {
         btn.setAttribute("aria-busy", "true");
       } else {

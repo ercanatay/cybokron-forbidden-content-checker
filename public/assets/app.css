@@ -82,7 +82,8 @@ html:has(.bar :focus) .panel{scroll-margin-block-start:var(--bar-space)}
 .btn.ghost{background:transparent;border-color:transparent;color:var(--accent)}
 .btn.ghost:hover{background:var(--accent-tint)}
 .btn:disabled{background:var(--quiet-tint);border-color:var(--line);color:var(--muted);cursor:not-allowed;transform:none}
-.btn[aria-busy=true]{cursor:progress}
+/* The waiting text may be longer; the side padding makes room for it before the button has to grow. */
+.btn[aria-busy=true]{cursor:progress;padding-inline:8px}
 .icon-btn{display:inline-grid;place-items:center;width:44px;height:44px;border:0;background:transparent;color:inherit;border-radius:var(--r-control);cursor:pointer;flex:none}
 .icon-btn:hover{background:var(--quiet-tint)}
 .spin{width:16px;height:16px;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;flex:none;animation:fcc-spin .8s linear infinite}
@@ -328,6 +329,7 @@ dialog.dialog::backdrop{background:var(--scrim,rgba(18,25,28,.52))}
 @container (min-width:800px){
   .bar .tools{display:flex;align-items:center;gap:8px;flex:none}
   .bar .tools .btn{padding-inline:14px;white-space:nowrap}
+  .bar .tools .btn[aria-busy=true]{padding-inline:6px}
   .bar .tools .locale-wrap{width:208px}
   .bar .menu-btn,.bar .menu{display:none}
 }
