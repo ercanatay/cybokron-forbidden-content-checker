@@ -27,16 +27,30 @@ final class UiController extends ApiController
             'apiBase' => '/api/v1',
         ];
 
+        // Styles are bound to .app and its dir attribute, so both hosts carry the locale as well.
+        $langDir = 'lang="' . htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') . '" dir="' . ($rtl ? 'rtl' : 'ltr') . '"';
+
+        // The application mark. Inline, so the page requests no /favicon.ico.
+        $icon = 'data:image/svg+xml,' . rawurlencode(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="7" fill="#0B4A5F"/>'
+            . '<path fill="#fff" d="M7 8h16v4H7zM7 16h5v4H7zM7 24h20v4H7z"/><path fill="#FFE27A" d="M14 13.5h15v9H14z"/></svg>'
+        );
+
         $html = '<!doctype html>
-<html lang="' . htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') . '" dir="' . ($rtl ? 'rtl' : 'ltr') . '">
+<html ' . $langDir . '>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cybokron Forbidden Content Checker v3</title>
+  <link rel="icon" href="' . $icon . '">
+  <link rel="stylesheet" href="/assets/fonts.css">
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div class="app" id="app" ' . $langDir . '></div>
+  <div class="app overlay" id="overlayHost" ' . $langDir . '>
+    <div class="toasts" id="noticeHost" role="status" aria-live="polite"></div>
+  </div>
   <script>window.__FCC_STATE__ = ' . json_encode($initialState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>
   <script src="/assets/app.js" defer></script>
 </body>

@@ -100,6 +100,8 @@ public/
   assets/
     app.css
     app.js
+    fonts.css
+    fonts/                         # self-hosted IBM Plex and JetBrains Mono (SIL OFL 1.1)
 src/
   App.php
   Config.php
