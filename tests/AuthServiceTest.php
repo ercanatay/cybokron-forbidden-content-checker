@@ -10,6 +10,7 @@ use ForbiddenChecker\Domain\Auth\UserService;
 use ForbiddenChecker\Infrastructure\Db\Database;
 use ForbiddenChecker\Infrastructure\Db\Migrator;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
+use ForbiddenChecker\Infrastructure\Security\SecretBox;
 use RuntimeException;
 
 final class AuthServiceTest extends TestCase
@@ -26,6 +27,7 @@ final class AuthServiceTest extends TestCase
             'testLoginInvalidPassword',
             'testLoginUserNotFound',
             'testMfaCodeWorksOnce',
+            'testMfaSecretIsEncrypted',
             'testPublishedPasswordIsRefused',
         ];
 
@@ -151,6 +153,53 @@ final class AuthServiceTest extends TestCase
 
         $users->disableMfa('admin@example.com');
         $this->assertTrue($login(null));
+    }
+
+    private function testMfaSecretIsEncrypted(): void
+    {
+        $pdo = $this->db->pdo();
+        $totp = new TotpService();
+        $secret = 'JBSWY3DPEHPK3PXP';
+        $slice = intdiv(time(), 30);
+        $stored = static fn (): string => (string) $pdo->query('SELECT mfa_secret FROM users WHERE id = 1')->fetchAll(\PDO::FETCH_COLUMN)[0];
+        $forget = static fn () => $pdo->exec('UPDATE users SET mfa_last_slice = NULL');
+        $login = fn (?AuthService $auth = null): bool => $this->succeeds(fn () => ($auth ?? $this->authService)->login('admin@example.com', (string) getenv('FCC_ADMIN_PASSWORD'), $totp->at($secret, $slice), '127.0.0.1', 'TestAgent'));
+
+        (new UserService($pdo, $this->authService))->enableMfa('admin@example.com', $secret, $totp->at($secret, $slice));
+        $first = $stored();
+        $this->assertTrue(str_starts_with($first, 'enc:v1:') && !str_contains($first, $secret) && !str_contains((string) base64_decode(substr($first, 7)), $secret));
+        $forget();
+        $this->assertTrue($login(), 'The encrypted secret works.');
+
+        // A value of an earlier version is accepted, then encrypted once.
+        $pdo->prepare('UPDATE users SET mfa_secret = ?, mfa_last_slice = NULL')->execute([$secret]);
+        $this->assertTrue($login());
+        $files = fn (): string => implode('', array_map(static fn (string $file): string => (string) @file_get_contents($file), [$this->dbPath, $this->dbPath . '-wal']));
+        $this->assertTrue(str_contains($files(), $secret));
+        $this->authService->encryptMfaSecrets();
+        $this->assertTrue(!str_contains($files(), $secret), 'The old value must not stay in the files.');
+        $migrated = $stored();
+        $this->assertTrue(str_starts_with($migrated, 'enc:v1:') && $migrated !== $first, 'Equal secrets must not look equal.');
+        $this->authService->encryptMfaSecrets();
+        $this->assertSame($migrated, $stored());
+        $forget();
+        $this->assertTrue($login());
+
+        // Nobody gets in with a value that was changed, or copied from another account.
+        $box = new SecretBox('test-secret', 'mfa-secret');
+        foreach ([substr($migrated, 0, -6) . 'AAAAA=', 'enc:v1:', 'enc:v2:x', $box->seal($secret, 'user:2')] as $broken) {
+            $pdo->prepare('UPDATE users SET mfa_secret = ?, mfa_last_slice = NULL')->execute([$broken]);
+            $this->assertTrue(!$login(), $broken);
+        }
+        $pdo->exec('DELETE FROM login_attempts');
+        $pdo->prepare('UPDATE users SET mfa_secret = ?')->execute([$migrated]);
+
+        // With another application secret the reason is logged.
+        $other = new AuthService($pdo, new Logger($this->logPath, true), $totp, 'PHPSESSID', 'other-secret');
+        $this->assertTrue(!$login($other));
+        $this->assertTrue(str_contains((string) file_get_contents($this->logPath), 'Was FCC_APP_SECRET changed?'));
+        $pdo->exec('DELETE FROM login_attempts');
+        $this->assertTrue($login());
     }
 
     private function testPublishedPasswordIsRefused(): void

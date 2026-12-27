@@ -100,6 +100,7 @@ final class App
             (int) $config['api_token_max_days'],
             new AuditLog($this->db->pdo(), (int) $config['audit_retention_days'])
         );
+        $this->authService->encryptMfaSecrets();
         $this->userService = new UserService($this->db->pdo(), $this->authService);
 
         $urlNormalizer = new UrlNormalizer();

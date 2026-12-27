@@ -100,8 +100,7 @@ final class UserService
         if ($slice === null) {
             throw new \RuntimeException('The code does not match. MFA was not changed.');
         }
-        $this->pdo->prepare("UPDATE users SET mfa_enabled = 1, mfa_secret = :secret, mfa_last_slice = :slice, updated_at = datetime('now') WHERE id = :id")
-            ->execute([':secret' => $secret, ':slice' => $slice, ':id' => $userId]);
+        $this->authService->storeMfaSecret($userId, $secret, $slice);
         $this->authService->audit($userId, 'user.mfa.enabled', ['via' => 'cli']);
     }
 

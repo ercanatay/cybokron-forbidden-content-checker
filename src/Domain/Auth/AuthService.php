@@ -9,6 +9,7 @@ use ForbiddenChecker\Infrastructure\Audit\AuditLog;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Security\Credentials;
 use ForbiddenChecker\Infrastructure\Security\LoginThrottle;
+use ForbiddenChecker\Infrastructure\Security\SecretBox;
 use PDO;
 
 final class AuthService
@@ -17,6 +18,7 @@ final class AuthService
 
     private readonly AuditLog $auditLog;
     private readonly LoginThrottle $loginThrottle;
+    private readonly SecretBox $mfaBox;
     private ?string $dummyVerifyHash = null;
 
     public function __construct(
@@ -33,6 +35,7 @@ final class AuthService
     ) {
         $this->auditLog = $auditLog ?? new AuditLog($pdo);
         $this->loginThrottle = new LoginThrottle($pdo);
+        $this->mfaBox = new SecretBox($appSecret, 'mfa-secret');
     }
 
     /**
@@ -324,6 +327,37 @@ final class AuthService
         $this->auditLog->record($userId, $event, $details);
     }
 
+    /** @param int $slice Time step of the code that was used to turn MFA on */
+    public function storeMfaSecret(int $userId, #[\SensitiveParameter] string $secret, int $slice): void
+    {
+        $this->pdo->prepare("UPDATE users SET mfa_enabled = 1, mfa_secret = :secret, mfa_last_slice = :slice, updated_at = datetime('now') WHERE id = :id")
+            ->execute([':secret' => $this->mfaBox->seal($secret, 'user:' . $userId), ':slice' => $slice, ':id' => $userId]);
+    }
+
+    /**
+     * Earlier versions stored MFA secrets as they are. Not a one-time migration, because an update
+     * that was rolled back can leave such values behind again.
+     */
+    public function encryptMfaSecrets(): void
+    {
+        $plain = $this->pdo->query("SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' AND mfa_secret NOT LIKE 'enc:%'")->fetchAll();
+        if ($plain === []) {
+            return;
+        }
+
+        // Overwrites the old values in the file instead of only releasing their space.
+        $this->pdo->exec('PRAGMA secure_delete = ON');
+        foreach ($plain as $row) {
+            // The old value is compared, because another process may have been faster.
+            $this->pdo->prepare('UPDATE users SET mfa_secret = :sealed WHERE id = :id AND mfa_secret = :plain')->execute([
+                ':sealed' => $this->mfaBox->seal((string) $row['mfa_secret'], 'user:' . (int) $row['id']),
+                ':id' => (int) $row['id'],
+                ':plain' => (string) $row['mfa_secret'],
+            ]);
+        }
+        $this->pdo->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetchAll();
+    }
+
     /**
      * Accepts a code once: somebody who saw it cannot use it again.
      *
@@ -331,7 +365,16 @@ final class AuthService
      */
     private function acceptMfaCode(array $user, string $code): bool
     {
-        $slice = $this->totpService->matchingSlice((string) $user['mfa_secret'], $code);
+        $secret = (string) $user['mfa_secret'];
+        if (SecretBox::isSealed($secret)) {
+            $secret = $this->mfaBox->open($secret, 'user:' . (int) $user['id']);
+        }
+        if ($secret === null || $secret === '') {
+            $this->logger->warning('The MFA secret of an account cannot be read. Was FCC_APP_SECRET changed? Run php bin/user.php mfa <email> off, then on.', ['userId' => (int) $user['id']]);
+            return false;
+        }
+
+        $slice = $this->totpService->matchingSlice($secret, $code);
         if ($slice === null) {
             return false;
         }

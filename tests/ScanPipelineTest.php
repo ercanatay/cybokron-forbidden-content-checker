@@ -27,6 +27,7 @@ final class ScanPipelineTest extends TestCase
         $this->site = $this->startServer($router, $this->tmpDir());
         $this->app = $this->createApp(true);
 
+        $this->testMfaSecretsAreEncryptedAtStart();
         $this->testKeywordMatching();
         $this->testOptionsAndProfiles();
         $this->testPageTargets();
@@ -47,6 +48,14 @@ final class ScanPipelineTest extends TestCase
         $this->testWebhook();
         $this->testPrivateNetworkIsBlocked();
         $this->testOnlyAllowedPortsAreRequested();
+    }
+
+    private function testMfaSecretsAreEncryptedAtStart(): void
+    {
+        $this->app->pdo()->exec("UPDATE users SET mfa_secret = 'JBSWY3DPEHPK3PXP' WHERE id = 1");
+        new App($this->app->config());
+        $this->assertTrue(str_starts_with((string) $this->app->pdo()->query('SELECT mfa_secret FROM users WHERE id = 1')->fetchAll(\PDO::FETCH_COLUMN)[0], 'enc:v1:'));
+        $this->app->pdo()->exec('UPDATE users SET mfa_secret = NULL');
     }
 
     private function testKeywordMatching(): void
