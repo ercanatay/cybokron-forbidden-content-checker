@@ -165,6 +165,7 @@ bin/
   worker.php
   updater.php
   scheduler.php
+  user.php
 tests/
   run.php
 ```
@@ -175,6 +176,7 @@ tests/
 - PHP extensions:
   - `curl`
   - `dom`
+  - `intl` (recommended; without it targets with non-ASCII domain names are refused)
   - `mbstring`
   - `openssl`
   - `pdo_sqlite`
@@ -213,7 +215,7 @@ Open: `http://127.0.0.1:8080`
 1. Upload repository files.
 2. Point document root to `public/`.
 3. Ensure `storage/` is writable.
-4. Ensure Apache rewrite is enabled (`public/.htaccess` included).
+4. Ensure Apache rewrite is enabled (`public/.htaccess` included). The `.htaccess` of the project directory refuses everything but `public/`, in case the document root is wrong; other servers need an own rule for that.
 5. Define environment variables in hosting panel.
 
 ## Configuration
@@ -233,6 +235,16 @@ Most important variables:
 - `FCC_LOG_FILE`: log output path
 - `FCC_DEFAULT_LOCALE`: default locale (recommended `en-US`)
 - `FCC_ALLOW_PRIVATE_NETWORK`: keep `0` unless fully trusted internal targets
+- `FCC_MAX_RESPONSE_BYTES`, `FCC_MAX_SITEMAP_BYTES`: decoded size of one answer of a scanned site (defaults 5 MB and 10 MB)
+- `FCC_MAX_TARGETS_PER_SCAN`, `FCC_MAX_KEYWORDS_PER_SCAN`, `FCC_MAX_CHECKS_PER_SCAN`, `FCC_MAX_CHECKS_PER_SYNC_SCAN`, `FCC_MAX_QUEUED_SCANS_PER_USER`, `FCC_MAX_SITEMAP_REQUESTS`: size of one scan (defaults 1000, 100, 10000, 50, 100, 50); a check is one keyword on one target
+- `FCC_SESSION_IDLE_SEC`, `FCC_SESSION_MAX_SEC`: a login ends after 2 hours without a request and after 12 hours in any case
+- `FCC_API_TOKEN_DAYS`, `FCC_API_TOKEN_MAX_DAYS`: default and longest lifetime of new API tokens (90 and 365 days)
+- `FCC_RATE_LIMIT_USER`, `FCC_RATE_LIMIT_GLOBAL`: requests per minute of one account or address, and of all together; logged-in users and visitors have separate totals
+- `FCC_TRUSTED_PROXIES`: addresses or CIDR ranges of your reverse proxies. Set it behind a proxy, or all visitors share one rate limit
+- `FCC_HSTS_MAX_AGE`: sends `Strict-Transport-Security` over HTTPS (default `0`, off)
+- `FCC_COMPAT_LEGACY_ENABLED`: set to `0` to turn off the deprecated `/forbidden_checker.php` and its button
+- `FCC_AUDIT_RETENTION_DAYS`: age at which audit entries are removed (default 365)
+- `FCC_APP_DEBUG`: internal messages in answers; ignored while `FCC_APP_ENV=production`
 - `FCC_WEBHOOK_URL`: optional global webhook endpoint
 - `FCC_EMAIL_ENABLED`: set to `1` to enable email digest notifications
 - `FCC_UPDATE_ENABLED`: set to `1` to enable update checking/apply flow
@@ -265,23 +277,41 @@ Accounts that still have the example password of versions up to 3.3.0 cannot log
 ### Authentication and Authorization
 
 - Session authentication for UI
-- Bearer token authentication for automation/API integrations
+- Bearer token authentication for automation/API integrations. If a request has a token, its session is not considered
+- Role, account status and revocation are read again for every request
 - RBAC permissions:
   - `admin`: full administration
   - `analyst`: scans, profiles, rules, reports
   - `viewer`: read-only access to scans/reports/metrics
+- API tokens need a scope for what they do, and never exceed the role of their owner:
+
+| Scope | Allows |
+|---|---|
+| `scan:read` | read scans, results, rules, tags, schedules, dashboard, update status |
+| `scan:write` | start and cancel scans, import, sitemap discovery, create rules, profiles, tags and schedules |
+| `report:read` | download reports |
+| `metrics:read` | `GET /metrics` |
+| `admin:write` | change domain policies, delete tags and schedules, check for updates (administrators only) |
+
+  Issuing and revoking tokens, approving updates and logging out need an interactive login. The default scope is `scan:read scan:write report:read`. Every new token expires.
 
 ### Security Controls
 
 - CSRF required for state-changing session-auth requests
-- Rate limiting (global + per user/IP)
-- SSRF protection:
+- Rate limiting (global + per user/IP). Repeated failed logins of an account are delayed: from the 5th on by 30 seconds, doubling up to 15 minutes, per network
+- SSRF protection for every request and redirect of a scan:
   - HTTP(S)-only enforcement
-  - private/reserved IP blocking
-  - DNS pinning via cURL resolve
-- Domain policy controls (allow/deny)
+  - private/reserved IP blocking, IPv4 and IPv6
+  - connection to exactly the address that was checked
+- Domain policy controls (allow/deny), asked for every request and redirect. A denied domain covers its subdomains; an allowed one covers itself and its `www.` form. With an allowlist nothing else is scanned
+- Limits for the size of answers, scans, sitemaps and request bodies
+- Suppressed findings are stored and counted; rules that match everything are refused
+- `Content-Security-Policy` and other security headers from the application
+- Storage readable by its owner only (`0700`/`0600`). Run web server, worker and cron as the same user, or make the database group-writable to keep group access
 - Circuit breaker for unstable or failing domains
-- Audit logging for sensitive actions
+- Audit logging for logins, tokens, accounts, updates, scans and all changes of rules and settings
+
+Not covered: `mfa_secret` is stored unencrypted, webhooks are not signed, and the PDF signature can only be verified with `FCC_APP_SECRET`.
 
 ## API Reference
 
@@ -321,18 +351,18 @@ Error:
 
 - `POST /auth/login`
 - `POST /auth/logout`
-- `POST /auth/tokens`
+- `POST /auth/tokens` (`name`, `scope`, `expiresAt`), `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
 - `GET /me`
 - `GET /locales`
 - `POST /scans`
 - `GET /scans/{id}`
-- `GET /scans/{id}/results`
+- `GET /scans/{id}/results` (`?includeSuppressed=1` lists hidden matches too)
 - `GET /scans/{id}/diff/{baselineId}`
 - `POST /scans/{id}/cancel`
 - `GET /analytics/trends?period=day|week|month`
 - `GET /reports/{id}.{format}` where `format=csv|json|xlsx|pdf`
-- `GET /domain-policies`, `POST /domain-policies`
-- `GET /suppression-rules`, `POST /suppression-rules`
+- `GET /domain-policies`, `POST /domain-policies`, `DELETE /domain-policies/{id}`
+- `GET /suppression-rules`, `POST /suppression-rules`, `POST /suppression-rules/{id}/toggle` (`{"active": false}`)
 - `GET /scan-profiles`, `POST /scan-profiles`
 - `GET /keyword-sets`, `POST /keyword-sets`
 - `GET /healthz`, `GET /readyz`, `GET /metrics`
@@ -346,6 +376,8 @@ Error:
 - `POST /scans/{id}/tags`, `GET /scans/{id}/tags`
 - `GET /schedules`, `POST /schedules`, `POST /schedules/{id}/toggle`, `DELETE /schedules/{id}`
 - `GET /dashboard`
+
+Requests beyond a limit get `422` with the code `limit_exceeded` and the name of the limit in `details.field`; bodies above 2 MB get `413`, too many requests `429`. `POST /auth/login` accepts `application/json` only.
 
 ### Example: Create Scan
 
@@ -379,7 +411,7 @@ Run continuously:
 php bin/worker.php
 ```
 
-Interrupted running jobs are recovered by the worker once they exceed `FCC_WORKER_STALE_AFTER_SEC`.
+Interrupted running jobs are recovered by the worker once they exceed `FCC_WORKER_STALE_AFTER_SEC`. After three interruptions a job is given up as `failed`.
 Restart a long-running worker after changing `.env` or updating the code.
 
 ## Scheduled Scans
@@ -462,10 +494,12 @@ All locale files must keep the same key set.
 
 Available report outputs:
 
-- `csv` (UTF-8 BOM)
+- `csv` (UTF-8 BOM). Text that a spreadsheet would run as a formula starts with an apostrophe
 - `json` (full structured metadata)
 - `xlsx`
 - `pdf` (signed summary with HMAC)
+
+All formats tell how many matches were hidden by suppression rules; JSON lists them under `suppressed`.
 
 Report endpoint:
 
@@ -475,7 +509,7 @@ Report endpoint:
 
 - Health: `GET /api/v1/healthz`
 - Readiness: `GET /api/v1/readyz`
-- Metrics (Prometheus): `GET /api/v1/metrics`
+- Metrics (Prometheus): `GET /api/v1/metrics`, with a token of the scope `metrics:read`
 - Logs: `storage/logs/app.log`
 - Reports: `storage/reports/`
 - Database: `storage/checker.sqlite`
@@ -545,7 +579,7 @@ Checks currently included:
 - schema + seed verification
 - semantic version comparator and updater state persistence
 - updater check/approval flow
-- updater apply fallback and rollback flow
+- updater: approved commit, refusals, and rollback after failures
 - UI assets and browser-side behavior checks
 - tag service CRUD operations
 - bulk import URL parsing and deduplication
@@ -557,6 +591,9 @@ Checks currently included:
 - report exports (CSV, JSON, XLSX, signed PDF)
 - concurrent queue claims and rate limiting
 - HTTP API (authentication, roles, error envelope)
+- sessions, token scopes of every route, login throttling, security headers
+- interface under its Content-Security-Policy, in Chrome or Chromium if installed
+- file permissions, and the `.htaccess` files if Apache is installed
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 

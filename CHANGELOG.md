@@ -4,6 +4,58 @@ All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Security release. Read "Before you upgrade" first.
+
+### Before you upgrade
+
+- Set `FCC_APP_SECRET` and, for new installations, `FCC_ADMIN_PASSWORD`. Without them, or with a published example value, the application answers `503 setup_required`.
+- An account that still has the example password cannot log in: `php bin/user.php password <email>`.
+- All sessions end once. Tokens stay valid, but need a matching scope: other text than the documented scopes grants nothing.
+- Prometheus needs a token with the scope `metrics:read`; `/metrics` is no longer public and `/readyz` no longer returns `pending_jobs`.
+- Behind a reverse proxy set `FCC_TRUSTED_PROXIES`.
+- Web server, worker and cron must run as the same user, unless the database is group-writable. Files in `storage/` become readable by their owner only.
+- An update that was approved in an earlier version must be approved again. Restart the worker after the update.
+
+### Added
+
+- `php bin/user.php`: accounts, passwords, roles, MFA, tokens, and ending all access of an account.
+- `GET /auth/tokens`, `DELETE /auth/tokens/{id}`, `DELETE /domain-policies/{id}`, `POST /suppression-rules/{id}/toggle`, `?includeSuppressed=1` for scan results.
+- Settings for limits, sessions, tokens, proxies, audit retention and HSTS, see README.
+- CSV and XLSX reports have the last column `suppressed_matches`, JSON reports the list `suppressed`, scans the field `suppressed_count`.
+
+### Changed
+
+- API tokens expire after 90 days by default and after 365 days at the latest.
+- Scans, schedules, keyword sets and request bodies have a maximum size (`422 limit_exceeded`, `413`). Synchronous scans are limited to 50 checks.
+- Domain policies store the host only. A denied domain now covers its subdomains.
+- A git installation is never updated from a zip archive. A failed update clears its approval, and the database is not written back.
+- `/updates/status` shows `lastError`, `rollbackMeta` and `approvedBy` to administrators only.
+- The legacy endpoint needs the CSRF token of the session, and answers `410` with `FCC_COMPAT_LEGACY_ENABLED=0`.
+- `FCC_APP_DEBUG` is ignored while `FCC_APP_ENV=production`.
+
+### Security
+
+- Removed the default administrator password and secret, also from `docker-compose.yml` (FCC-SEC-03).
+- The SSRF guard compares canonical host names, connects to the checked address only and blocks all non-public ranges (FCC-SEC-01, FCC-SEC-17).
+- Token scopes are enforced and tokens can be revoked (FCC-SEC-02).
+- Sessions follow role changes, revocation and deactivation at once; only a hash of the session identifier is stored (FCC-SEC-04).
+- CSRF protection of bulk import, sitemap discovery and login; an invalid token no longer skips the check (FCC-SEC-16).
+- Visitors cannot use up the rate limit of logged-in users; password and MFA guessing is delayed, MFA codes work once, and malformed logins no longer fill the audit log (FCC-SEC-05, FCC-SEC-06, FCC-SEC-14).
+- Oversized answers no longer stop the worker (FCC-SEC-07); targets, keywords and sitemap requests are limited (FCC-SEC-08).
+- Updates install exactly the approved commit, and rollbacks are verified (FCC-SEC-09, FCC-SEC-10).
+- Formulas in CSV reports are neutralized (FCC-SEC-11).
+- The domain policy applies to redirects, sitemaps and next pages (FCC-SEC-12).
+- Suppressed findings stay visible as a number, and changes of rules and settings are audited (FCC-SEC-13).
+- A regular expression that gives up is reported instead of a clean result (FCC-SEC-18); log entries cannot be forged (FCC-SEC-20).
+- Security headers with a Content-Security-Policy; no PHP messages in answers (FCC-SEC-19, FCC-SEC-22).
+- Restricted file permissions, a safe `.htaccess` in the project directory, `.dockerignore`, and a read-only CI token (FCC-SEC-23, FCC-SEC-24).
+
+### Fixed
+
+- The Dockerfile installs only the extensions that the base image lacks, with the libraries they need, and enables `mod_rewrite`.
+
 ## [3.3.0] - 2026-12-27
 
 ### Added
