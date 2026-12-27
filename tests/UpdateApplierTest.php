@@ -60,6 +60,11 @@ final class UpdateApplierTest extends TestCase
 
         $this->assertSame('applied', $state['status']);
         $this->assertSame('git', $state['lastTransport']);
+
+        // The backup must contain commits that were still in the write-ahead log.
+        $backup = new \PDO('sqlite:' . $state['rollbackMeta']['dbBackupPath']);
+        $saved = json_decode((string) $backup->query("SELECT value FROM system_settings WHERE key = 'updater.state'")->fetchColumn(), true);
+        $this->assertSame('1.0.1', $saved['approvedVersion']);
         $this->assertSame('1.0.1', trim((string) file_get_contents($root . '/VERSION')));
     }
 
