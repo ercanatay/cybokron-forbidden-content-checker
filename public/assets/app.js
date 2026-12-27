@@ -683,8 +683,36 @@
   const isAdminUser = () => hasRole("admin");
   const canWrite = () => isAdminUser() || hasRole("analyst");
 
+  // ── Scan ────────────────────────────────────────────────────
   let currentScan = null;
+  let results = null; // { scan, rows, legacy, signature }, what the summary and the findings show
+  let progress = { value: 0, text: "0/0" };
   let pollTimer = null;
+  let pollFailed = false;
+  let scanRun = 0; // the newest run owns the screen; answers of earlier runs are ignored
+
+  const stopPolling = () => {
+    clearInterval(pollTimer);
+    pollTimer = null;
+    pollFailed = false;
+  };
+
+  const resetScan = () => {
+    stopPolling();
+    scanRun += 1;
+    currentScan = null;
+    results = null;
+    progress = { value: 0, text: "0/0" };
+  };
+
+  const showProgress = (value, text) => {
+    progress = { value, text };
+    const bar = byId("scanProgress");
+    if (bar) {
+      bar.value = value;
+      byId("progressText").textContent = text;
+    }
+  };
 
   const deterministicWorkerPool = async (items, worker, concurrency) => {
     const safeConcurrency = Math.max(1, Number(concurrency || 1));
@@ -710,516 +738,616 @@
     return output;
   };
 
-  const renderResultsTable = (rows) => {
-    const container = document.getElementById("resultTableHost");
-    clear(container);
-
-    const wrap = create("div", "table-wrap");
-    const table = create("table");
-    const thead = document.createElement("thead");
-    const headRow = document.createElement("tr");
-
-    [
-      t("table.target", "Target"),
-      t("table.status", "Status"),
-      t("table.keyword", "Keyword"),
-      t("table.title", "Title"),
-      t("table.url", "URL"),
-      t("table.severity", "Severity"),
-      t("table.source", "Source"),
-    ].forEach((label) => {
-      const th = create("th", "", label);
-      th.scope = "col";
-      headRow.appendChild(th);
-    });
-
-    thead.appendChild(headRow);
-    table.appendChild(thead);
-
-    const tbody = document.createElement("tbody");
-
-    if (!rows.length) {
-      const tr = document.createElement("tr");
-      const td = create("td", "", t("scan.no_results", "No results found."));
-      td.colSpan = 7;
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-    } else {
-      rows.forEach((row) => {
-        const tr = document.createElement("tr");
-
-        const targetTd = create("td", "mono", row.target || "-");
-        const statusTd = create("td");
-        statusTd.appendChild(statusBadge(row.status || "failed"));
-
-        const keywordTd = create("td", "mono", row.keyword || "-");
-        const titleTd = create("td", "", row.title || "-");
-
-        const linkTd = create("td");
-        if (row.url) {
-          const a = create("a", "mono", row.url);
-          a.href = row.url;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          linkTd.appendChild(a);
-        } else {
-          linkTd.textContent = "-";
-        }
-
-        const severityTd = create("td", "mono", String(row.severity ?? "-"));
-        const sourceTd = create("td", "mono", row.source || "-");
-
-        [targetTd, statusTd, keywordTd, titleTd, linkTd, severityTd, sourceTd].forEach((td) => tr.appendChild(td));
-        tbody.appendChild(tr);
-      });
+  /** Pattern that finds a keyword in a title or URL, in the way the scanner matched it. */
+  const keywordPattern = (keyword, isRegex) => {
+    if (!keyword || keyword === "-") {
+      return null;
     }
-
-    table.appendChild(tbody);
-    wrap.appendChild(table);
-    container.appendChild(wrap);
+    try {
+      return new RegExp(isRegex ? keyword : keyword.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), "giu");
+    } catch (_error) {
+      return null; // valid for the server, not for the browser
+    }
   };
 
-  const summarize = (scan, rows) => {
-    const stats = {
-      status: scan.status || "unknown",
-      targets: Number(scan.target_count || 0),
-      completed: Number(scan.completed_count || 0),
-      partial: Number(scan.partial_count || 0),
-      failed: Number(scan.failed_count || 0),
-      cancelled: Number(scan.cancelled_count || 0),
-      matches: Number(scan.match_count || 0),
+  const highlight = (text, pattern) => {
+    const nodes = [];
+    let from = 0;
+    for (const match of pattern ? text.matchAll(pattern) : []) {
+      if (match[0]) {
+        nodes.push(text.slice(from, match.index), create("mark", "hit", match[0]));
+        from = match.index + match[0].length;
+      }
+    }
+    return [...nodes, text.slice(from)];
+  };
+
+  const newTabNote = () => ` (${t("report.new_tab", "opens in a new tab")})`;
+
+  /** The parts of a finding, shared by the table row and the card. */
+  const findingParts = (row, index) => {
+    const pattern = keywordPattern(row.keyword, results?.scan.options?.keyword_mode === "regex");
+    const sources = {
+      wordpress_search: t("source.wordpress_search", "WordPress search"),
+      wordpress_rest: t("source.wordpress_rest", "WordPress REST API"),
+      generic_html: t("source.generic_html", "Page links"),
+      legacy: t("source.legacy", "Legacy"),
     };
 
-    const host = document.getElementById("statsHost");
-    clear(host);
-
-    const cards = [
-      [t("stats.status", "Status"), stats.status],
-      [t("stats.targets", "Targets"), String(stats.targets)],
-      [t("stats.matches", "Matches"), String(stats.matches)],
-      [t("stats.completed", "Completed"), String(stats.completed)],
-      [t("stats.failed", "Failed"), String(stats.failed + stats.partial + stats.cancelled)],
-    ];
-
-    const grid = create("div", "stats");
-    cards.forEach(([label, value]) => {
-      const card = create("div", "stat");
-      const l = create("div", "label", label);
-      const v = create("div", "value", value);
-      card.appendChild(l);
-      card.appendChild(v);
-      grid.appendChild(card);
-    });
-
-    host.appendChild(grid);
-
-    const mergedRows = [];
-    const byResult = new Map();
-    rows.forEach((entry) => {
-      const key = `${entry.id}`;
-      if (!byResult.has(key)) {
-        byResult.set(key, {
-          target: entry.target,
-          status: entry.status,
-          keyword: entry.keyword,
-          title: entry.title,
-          url: entry.url,
-          severity: entry.severity,
-          source: entry.source,
-        });
-      } else {
-        byResult.set(`${entry.id}-${entry.keyword}-${entry.url}`, {
-          target: entry.target,
-          status: entry.status,
-          keyword: entry.keyword,
-          title: entry.title,
-          url: entry.url,
-          severity: entry.severity,
-          source: entry.source,
-        });
-      }
-    });
-
-    byResult.forEach((value) => mergedRows.push(value));
-    renderResultsTable(mergedRows.filter((r) => r.keyword || r.url || r.title || r.status));
-  };
-
-  const refreshScan = async (scanId) => {
-    const scanRes = await api("GET", `/scans/${scanId}`);
-    const resultRes = await api("GET", `/scans/${scanId}/results`);
-    const scan = scanRes.data.scan;
-    const rows = resultRes.data.results || [];
-
-    currentScan = scan;
-    summarize(scan, rows);
-
-    const done = ["completed", "partial", "failed", "cancelled"].includes(scan.status);
-    if (done && pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-      notify(t("scan.finished", "Scan finished."), scan.status === "completed" ? "success" : "warning");
+    let link = "-";
+    if (row.url) {
+      const address = add(create("bdi", "mono", undefined, { dir: "ltr" }), highlight(row.url, pattern));
+      link = /^https?:/i.test(row.url)
+        ? add(
+          create("a", "ext any", undefined, { id: `finding-${index}`, href: row.url, target: "_blank", rel: "noopener noreferrer" }),
+          address, icon("ext", true), create("span", "sr", newTabNote())
+        )
+        : address;
     }
 
-    const progress = document.getElementById("scanProgress");
+    let severity = "-";
+    if (row.severity !== null && row.severity !== undefined) {
+      const bar = create("i", "", undefined, { "aria-hidden": "true" });
+      bar.style.setProperty("--v", `${Number(row.severity)}%`);
+      severity = add(create("div", "sev"), create("span", "", String(row.severity)), bar);
+    }
+
+    return {
+      target: create("bdi", "mono", row.target || "-", { dir: "ltr" }),
+      status: statusBadge(row.status || "failed"),
+      keyword: pattern || (row.keyword && row.keyword !== "-")
+        ? add(create("bdi", "kwm"), create("mark", "hit", row.keyword))
+        : "-",
+      title: add(create("bdi"), row.title ? highlight(row.title, pattern) : "-"),
+      link,
+      severity,
+      source: row.source ? sources[row.source] || row.source : "-",
+    };
+  };
+
+  const findingsTable = (rows) => {
+    const headRow = add(create("tr"), [
+      [t("table.target", "Target"), 18],
+      [t("table.status", "Status"), 11],
+      [t("table.keyword", "Keyword"), 9],
+      [t("table.col_title", "Title"), 19],
+      [t("table.url", "URL"), 22],
+      [t("table.severity", "Severity"), 9],
+      [t("table.source", "Source"), 12],
+    ].map(([label, width]) => {
+      const th = create("th", "", label, { scope: "col" });
+      th.style.width = `${width}%`;
+      return th;
+    }));
+
+    const body = add(create("tbody"), rows.map((row, index) => {
+      const parts = findingParts(row, index);
+      return add(
+        create("tr"),
+        add(create("th", "any", undefined, { scope: "row" }), parts.target),
+        add(create("td"), parts.status),
+        add(create("td"), parts.keyword),
+        add(create("td", "title any"), parts.title),
+        add(create("td"), parts.link),
+        add(create("td"), parts.severity),
+        add(create("td"), parts.source)
+      );
+    }));
+
+    return add(
+      create("div", "table-wrap", undefined, {
+        id: "findingsScroll", role: "region", tabindex: "0",
+        "aria-label": t("table.scroll_label", "Findings table, scrolls sideways"),
+      }),
+      add(create("table", "finds-t"), add(create("thead"), headRow), body)
+    );
+  };
+
+  const findingsCards = (rows) => add(create("ul", "finds-c"), rows.map((row, index) => {
+    const parts = findingParts(row, index);
+    return add(
+      create("li"),
+      add(create("div", "fc-top"), add(create("strong", "any"), parts.target), parts.status),
+      add(
+        create("dl"),
+        create("dt", "", t("table.col_title", "Title")), add(create("dd", "fc-title any"), parts.title),
+        create("dt", "", t("table.keyword", "Keyword")), add(create("dd"), parts.keyword),
+        create("dt", "", t("table.url", "URL")), add(create("dd"), parts.link),
+        create("dt", "", t("table.severity", "Severity")), add(create("dd"), parts.severity),
+        create("dt", "", t("table.source", "Source")), add(create("dd"), parts.source)
+      )
+    );
+  }));
+
+  /** @param {Array|null} rows null before the first scan */
+  const renderResultsTable = (rows) => {
+    const container = byId("resultTableHost");
+    const scrolled = byId("findingsScroll")?.scrollLeft || 0;
+    clear(container);
+
+    if (rows === null) {
+      add(container, empty(canWrite()
+        ? t("table.before", "Findings appear here after you start a scan.")
+        : t("stats.before", "No scan yet")));
+    } else if (!rows.length) {
+      // An unfinished scan has no result yet, which is not the same as finding nothing.
+      add(container, FINISHED.includes(results.scan.status)
+        ? empty(t("scan.no_results", "No results found."))
+        : empty(statusBadge(results.scan.status).textContent));
+    } else if (appWidth() < 720) {
+      add(container, findingsCards(rows));
+    } else {
+      const wrap = findingsTable(rows);
+      add(container, wrap);
+      wrap.scrollLeft = scrolled;
+      watchEdges(wrap);
+    }
+  };
+
+  const exportButtons = (scan) => add(
+    create("div", "exports", undefined, { id: "exportHost" }),
+    create("h3", "", t("report.exports", "Exports")),
+    add(create("ul"), ["csv", "json", "xlsx", "pdf"].map((format) => add(create("li"), button(format.toUpperCase(), {
+      kind: "secondary",
+      id: `export-${format}`,
+      extra: newTabNote(),
+      onClick: () => window.open(`${state.apiBase}/reports/${scan.id}.${format}`, "_blank"),
+    }))))
+  );
+
+  const summaryPanel = () => {
+    const title = t("stats.title", "Scan Summary");
+    if (!results) {
+      return panel("summary", title, {},
+        add(create("div", "", undefined, { id: "statsHost" }), empty(
+          t("stats.before", "No scan yet"),
+          canWrite() && t("stats.before_hint", "Enter targets and start a scan to see its summary.")
+        )),
+        create("div", "", undefined, { id: "exportHost", hidden: true })
+      );
+    }
+
+    const { scan, legacy } = results;
+    const count = (name) => Number(scan[`${name}_count`] || 0);
+    const failed = count("failed") + count("partial") + count("cancelled");
+    const breakdown = failed > 0 && create("small", "", t("stats.failed_breakdown", "{failed} failed, {partial} partial, {cancelled} cancelled", {
+      failed: formatNumber(count("failed")),
+      partial: formatNumber(count("partial")),
+      cancelled: formatNumber(count("cancelled")),
+    }));
+
+    let exportHost;
+    if (legacy) {
+      exportHost = create("div", "", undefined, { id: "exportHost", hidden: true });
+    } else if (FINISHED.includes(scan.status)) {
+      exportHost = exportButtons(scan);
+    } else {
+      exportHost = create("p", "muted small exp-note", t("report.pending", "Exports are available when the scan finishes."), { id: "exportHost" });
+    }
+
+    return panel("summary", title, { className: "sum" },
+      add(create("div", "", undefined, { id: "statsHost" }), statList([
+        [t("stats.status", "Status"), statusBadge(scan.status || "unknown"), true],
+        [t("stats.targets", "Targets"), formatNumber(count("target"))],
+        [t("stats.matches", "Matches"), formatNumber(count("match"))],
+        [t("stats.completed", "Completed"), formatNumber(count("completed"))],
+        [t("stats.failed", "Failed"), [formatNumber(failed), breakdown]],
+      ])),
+      exportHost
+    );
+  };
+
+  const findingsPanel = () =>
+    panel("findings", t("table.title", "Findings"), {}, create("div", "", undefined, { id: "resultTableHost" }));
+
+  /** Swaps the content of a panel; the section stays, so links and scroll tracking keep their target. */
+  const refreshPanel = (next) => {
+    const current = byId(next.id);
+    if (current) {
+      keepFocus(() => {
+        current.className = next.className;
+        clear(current);
+        add(current, [...next.childNodes]);
+      });
+    }
+  };
+
+  const showResults = () => {
+    if (byId("resultTableHost")) {
+      refreshPanel(summaryPanel());
+      keepFocus(() => renderResultsTable(results ? results.rows : null));
+    }
+  };
+
+  const summarize = (scan, rows, { legacy = false } = {}) => {
+    const byResult = new Map();
+    rows.forEach((entry) => {
+      const row = {
+        target: entry.target,
+        status: entry.status,
+        keyword: entry.keyword,
+        title: entry.title,
+        url: entry.url,
+        severity: entry.severity,
+        source: entry.source,
+      };
+      const key = `${entry.id}`;
+      byResult.set(byResult.has(key) ? `${entry.id}-${entry.keyword}-${entry.url}` : key, row);
+    });
+
+    const merged = [...byResult.values()].filter((r) => r.keyword || r.url || r.title || r.status);
+    const counts = ["target", "completed", "partial", "failed", "cancelled", "match"].map((name) => scan[`${name}_count`]);
+    const signature = JSON.stringify([scan.id, scan.status, counts, merged, legacy]);
+    if (results?.signature !== signature) {
+      results = { scan, rows: merged, legacy, signature };
+      showResults();
+    }
+  };
+
+  const notifyFinished = (status) =>
+    notify(msg("scan.finished", "Scan finished."), status === "completed" ? "success" : "warning");
+
+  const refreshScan = async (scanId) => {
+    const run = scanRun;
+    const scanRes = await api("GET", `/scans/${scanId}`);
+    const resultRes = await api("GET", `/scans/${scanId}/results`);
+    if (run !== scanRun) {
+      return;
+    }
+
+    const scan = scanRes.data.scan;
+    currentScan = scan;
+    pollFailed = false;
+
+    // The server writes these counts when the job ends, so a running scan shows 0.
     const checked = Number(scan.completed_count || 0) + Number(scan.partial_count || 0) + Number(scan.failed_count || 0) + Number(scan.cancelled_count || 0);
     const total = Math.max(1, Number(scan.target_count || 1));
     const pct = Math.min(100, Math.round((checked / total) * 100));
-    progress.value = pct;
-    document.getElementById("progressText").textContent = `${checked}/${total} (${pct}%)`;
+    showProgress(pct, `${checked}/${total} (${pct}%)`);
+    summarize(scan, resultRes.data.results || []);
 
-    const exportHost = document.getElementById("exportHost");
-    clear(exportHost);
-    if (done) {
-      ["csv", "json", "xlsx", "pdf"].forEach((fmt) => {
-        const btn = create("button", "secondary", fmt.toUpperCase());
-        btn.addEventListener("click", () => {
-          window.open(`${state.apiBase}/reports/${scan.id}.${fmt}`, "_blank");
-        });
-        exportHost.appendChild(btn);
-      });
+    if (FINISHED.includes(scan.status) && pollTimer) {
+      stopPolling();
+      notifyFinished(scan.status);
     }
+  };
+
+  const followScan = (scanId) => {
+    let waiting = false;
+    pollTimer = setInterval(async () => {
+      if (waiting) {
+        return;
+      }
+      waiting = true;
+      try {
+        await refreshScan(scanId);
+      } catch (error) {
+        if (!pollFailed) {
+          notifyError(error); // once per outage, not on every attempt
+        }
+        pollFailed = !error.abandoned;
+      } finally {
+        waiting = false;
+      }
+    }, 2500);
+  };
+
+  /** Returns the target list, or null after pointing out that it is empty. */
+  const readTargets = () => {
+    const targets = lines(byId("targets").value);
+    const message = msg("scan.target_required", "Please enter at least one target.");
+    if (!requireFields([["targets", targets.length > 0, message]])) {
+      notify(message, "warning");
+      return null;
+    }
+    return targets;
   };
 
   const startScan = async (event) => {
     event.preventDefault();
-    try {
-      const targets = document
-        .getElementById("targets")
-        .value.split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-
-      const keywords = sanitizeKeywordList(document.getElementById("keywords").value || "casino");
-      const excludeKeywords = sanitizeKeywordList(document.getElementById("excludeKeywords").value || "");
-      const keywordMode = document.getElementById("keywordMode").value;
-      const exactMatch = document.getElementById("exactMatch").checked;
-      const sync = document.getElementById("syncMode").checked;
-
-      if (!targets.length) {
-        notify(t("scan.target_required", "Please enter at least one target."), "warning");
-        return;
-      }
-
-      notify(t("scan.started", "Scan started."), "success");
-
-      const response = await api("POST", "/scans", {
-        targets,
-        keywords,
-        excludeKeywords,
-        keywordMode,
-        exactMatch,
-        sync,
-      });
-
-      const scan = response.data.scan;
-      await refreshScan(scan.id);
-
-      if (!["completed", "partial", "failed", "cancelled"].includes(scan.status)) {
-        if (pollTimer) {
-          clearInterval(pollTimer);
-        }
-        pollTimer = setInterval(() => {
-          refreshScan(scan.id).catch((e) => notify(e.message, "error"));
-        }, 2500);
-      }
-    } catch (error) {
-      notify(error.message || String(error), "error");
-    }
-  };
-
-  const runLegacyBatch = async () => {
-    const targets = document
-      .getElementById("targets")
-      .value.split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const keywords = document.getElementById("keywords").value;
-
-    if (!targets.length) {
-      notify(t("scan.target_required", "Please enter at least one target."), "warning");
+    const targets = busy.has("startScan") ? null : readTargets();
+    if (!targets) {
       return;
     }
 
-    const progress = document.getElementById("scanProgress");
-    progress.value = 0;
+    const payload = {
+      targets,
+      keywords: sanitizeKeywordList(byId("keywords").value || "casino"),
+      excludeKeywords: sanitizeKeywordList(byId("excludeKeywords").value || ""),
+      keywordMode: byId("keywordMode").value,
+      exactMatch: byId("exactMatch").checked,
+      sync: byId("syncMode").checked,
+    };
+
+    setBusy("startScan", true);
+    try {
+      const response = await api("POST", "/scans", payload);
+      const scan = response.data.scan;
+      stopPolling();
+      scanRun += 1;
+      currentScan = scan;
+
+      if (FINISHED.includes(scan.status)) {
+        await refreshScan(scan.id);
+        notifyFinished(scan.status);
+      } else {
+        notify(msg("scan.started", "Scan started."), "success");
+        followScan(scan.id);
+        await refreshScan(scan.id);
+      }
+    } catch (error) {
+      notifyError(error);
+    } finally {
+      setBusy("startScan", false);
+    }
+  };
+
+  const legacyRequest = async (target, keywords, epoch) => {
+    const response = await fetch("/forbidden_checker.php", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify({ domain: target, extraKeywords: keywords }),
+    }).catch(() => null);
+    const data = await response?.json().catch(() => null);
+
+    if (epoch !== sessionEpoch) {
+      throw abandoned();
+    }
+    if (!response) {
+      throw networkError();
+    }
+    if (response.status === 401) {
+      endSession(msg("error.session_ended", "Your session has ended. Log in again."), "warning");
+      throw abandoned();
+    }
+    if (!response.ok || !data) {
+      throw requestError(data?.error?.message || data?.error || `HTTP ${response.status}`, response.status);
+    }
+    return data;
+  };
+
+  const legacyRows = (item) => {
+    const failure = (message) => ({
+      target: String(item.item),
+      status: "failed",
+      keyword: "-",
+      title: String(message || "Legacy scan failed"),
+      url: "",
+      severity: 0,
+      source: "legacy",
+    });
+    if (item.status !== "fulfilled") {
+      return [failure(item.reason?.message)];
+    }
+
+    const data = item.value;
+    const status = data.status === "completed" ? "completed" : "failed";
+    const matches = (tuples, keyword, severity) => (tuples || []).map((tuple) => ({
+      target: data.domain,
+      status,
+      keyword: tuple[2] || keyword,
+      title: tuple[0],
+      url: tuple[1],
+      severity,
+      source: "legacy",
+    }));
+    const rows = [...matches(data.casinoResults, "casino", 70), ...matches(data.extraKeywordResults, "keyword", 65)];
+    return status === "failed" && !rows.length ? [failure(data.error)] : rows;
+  };
+
+  const runLegacyBatch = async () => {
+    const targets = busy.has("runLegacy") ? null : readTargets();
+    if (!targets) {
+      return;
+    }
+
+    const keywords = byId("keywords").value;
+    const epoch = sessionEpoch;
+    stopPolling();
+    scanRun += 1;
+    const run = scanRun;
+    currentScan = null;
 
     let completed = 0;
     const total = targets.length;
+    showProgress(0, `0/${total}`);
+    setBusy("runLegacy", true);
 
-    const results = await deterministicWorkerPool(
+    const output = await deterministicWorkerPool(
       targets,
       async (target) => {
-        const response = await fetch("/forbidden_checker.php", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Requested-With": "XMLHttpRequest",
-          },
-          body: JSON.stringify({ domain: target, extraKeywords: keywords }),
-        });
-        const data = await response.json();
-        completed += 1;
-        progress.value = Math.round((completed / total) * 100);
-        document.getElementById("progressText").textContent = `${completed}/${total}`;
-        return data;
+        try {
+          return await legacyRequest(target, keywords, epoch);
+        } finally {
+          completed += 1;
+          if (run === scanRun) {
+            showProgress(Math.round((completed / total) * 100), `${completed}/${total}`);
+          }
+        }
       },
       5
     );
 
-    const rows = [];
-    results.forEach((item) => {
-      if (item.status === "fulfilled") {
-        const data = item.value;
-        const status = data.status === "completed" ? "completed" : "failed";
-        (data.casinoResults || []).forEach((tuple) => {
-          rows.push({
-            target: data.domain,
-            status,
-            keyword: tuple[2] || "casino",
-            title: tuple[0],
-            url: tuple[1],
-            severity: 70,
-            source: "legacy",
-          });
-        });
-        (data.extraKeywordResults || []).forEach((tuple) => {
-          rows.push({
-            target: data.domain,
-            status,
-            keyword: tuple[2] || "keyword",
-            title: tuple[0],
-            url: tuple[1],
-            severity: 65,
-            source: "legacy",
-          });
-        });
-      } else {
-        rows.push({
-          target: String(item.item),
-          status: "failed",
-          keyword: "-",
-          title: String(item.reason?.message || "Legacy scan failed"),
-          url: "",
-          severity: 0,
-          source: "legacy",
-        });
+    if (run === scanRun) {
+      const rows = output.flatMap(legacyRows);
+      summarize(
+        {
+          status: "completed",
+          target_count: targets.length,
+          completed_count: targets.length,
+          partial_count: 0,
+          failed_count: 0,
+          cancelled_count: 0,
+          match_count: rows.length,
+        },
+        rows.map((row, idx) => ({ id: idx + 1, ...row })),
+        { legacy: true }
+      );
+      notify(msg("scan.legacy_done", "Legacy batch run completed."), "success");
+    }
+    setBusy("runLegacy", false);
+  };
+
+  const discoverSitemap = async () => {
+    const firstTarget = byId("targets").value.split(/\r?\n/)[0]?.trim();
+    if (!firstTarget) {
+      notify(msg("sitemap.enter_domain", "Enter a domain first."), "warning");
+      return;
+    }
+
+    setBusy("discoverSitemap", true);
+    try {
+      const res = await api("POST", "/sitemap/discover", { domain: firstTarget });
+      const urls = res.data.urls || [];
+      if (urls.length === 0) {
+        notify(msg("sitemap.no_urls", "No URLs found in sitemap."), "info");
+        return;
       }
-    });
-
-    summarize(
-      {
-        status: "completed",
-        target_count: targets.length,
-        completed_count: targets.length,
-        partial_count: 0,
-        failed_count: 0,
-        cancelled_count: 0,
-        match_count: rows.length,
-      },
-      rows.map((row, idx) => ({ id: idx + 1, ...row }))
-    );
-
-    notify(t("scan.legacy_done", "Legacy batch run completed."), "success");
-  };
-
-  const resetScan = () => {
-    currentScan = null;
-    clearInterval(pollTimer);
-    pollTimer = null;
-  };
-
-  const showResults = () => {
-    if (currentScan && currentScan.id) {
-      refreshScan(currentScan.id).catch(notifyError);
+      setFieldValue("targets", urls.join("\n"));
+      notify(msg("sitemap.found_count", "Found {count} URLs", { count: formatNumber(urls.length) }), "success");
+    } catch (error) {
+      notifyError(error);
+    } finally {
+      setBusy("discoverSitemap", false);
     }
   };
 
-  const scanPanel = () => {
-    const formCard = create("section", "card");
-    const form = create("form", "shell");
+  const openBulkImport = () => {
+    const content = control("textarea", "bulkText", {
+      rows: "8", dir: "ltr", spellcheck: "false", placeholder: "https://example.com/page", lock: "bulkImport",
+    });
+    const form = add(
+      create("form", "", undefined, { id: "bulkForm", novalidate: true }),
+      field(t("bulk.paste_prompt", "Paste URLs (one per line or CSV):"), content, t("bulk.replace_note", "Imported URLs replace the current target list."))
+    );
+    const el = showDialog(t("bulk.import", "Bulk Import"), {
+      body: form,
+      actions: [
+        cancelButton(),
+        button(t("bulk.import", "Bulk Import"), { type: "submit", form: "bulkForm", action: "bulkImport" }),
+      ],
+      focus: content,
+    });
 
-    const gridA = create("div", "grid-2");
-
-    const targetsBlock = create("div");
-    targetsBlock.appendChild(create("label", "", t("scan.targets", "Targets (one per line)"), { for: "targets" }));
-    const targets = create("textarea");
-    targets.id = "targets";
-    targets.rows = 7;
-    targets.placeholder = "example.com\nhttps://news.example.org";
-    targetsBlock.appendChild(targets);
-    // Sitemap discovery and bulk import buttons
-    const targetTools = create("div", "controls");
-    targetTools.style.marginTop = "6px";
-
-    const sitemapBtn = create("button", "secondary", t("sitemap.discover", "Discover from Sitemap"));
-    sitemapBtn.type = "button";
-    sitemapBtn.addEventListener("click", async () => {
-      const firstTarget = targets.value.split(/\r?\n/)[0]?.trim();
-      if (!firstTarget) {
-        notify(t("sitemap.enter_domain", "Enter a domain first."), "warning");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const noUrls = msg("bulk.no_urls", "No valid URLs found.");
+      if (busy.has("bulkImport") || !requireFields([["bulkText", content.value.trim(), noUrls]])) {
         return;
       }
+
+      showDialogError(el, null);
+      setBusy("bulkImport", true);
+      let urls = null;
       try {
-        sitemapBtn.disabled = true;
-        const res = await api("POST", "/sitemap/discover", { domain: firstTarget });
-        const urls = res.data.urls || [];
-        if (urls.length === 0) {
-          notify(t("sitemap.no_urls", "No URLs found in sitemap."), "info");
-          return;
+        const res = await api("POST", "/bulk-import", { content: content.value, format: "auto" });
+        if (!el.isConnected) {
+          return; // cancelled while the server was reading the list
         }
-        targets.value = urls.join("\n");
-        notify(t("sitemap.found", "Found") + ` ${urls.length} URLs`, "success");
+        urls = res.data.urls || [];
+        if (urls.length > 0) {
+          setFieldValue("targets", urls.join("\n"));
+          closeDialog();
+          notify(msg("bulk.imported_count", "Imported {count} URLs ({skipped} skipped)", {
+            count: formatNumber(urls.length),
+            skipped: formatNumber(res.data.skipped),
+          }), "success");
+        }
       } catch (error) {
-        notify(error.message || String(error), "error");
+        if (el.isConnected) {
+          showDialogError(el, error);
+        }
       } finally {
-        sitemapBtn.disabled = false;
+        setBusy("bulkImport", false);
+      }
+      if (urls?.length === 0) {
+        requireFields([["bulkText", false, noUrls]]);
       }
     });
-
-    const bulkImportBtn = create("button", "secondary", t("bulk.import", "Bulk Import"));
-    bulkImportBtn.type = "button";
-    bulkImportBtn.addEventListener("click", async () => {
-      const content = prompt(t("bulk.paste_prompt", "Paste URLs (one per line or CSV):"));
-      if (!content) return;
-      try {
-        const res = await api("POST", "/bulk-import", { content, format: "auto" });
-        const urls = res.data.urls || [];
-        if (urls.length === 0) {
-          notify(t("bulk.no_urls", "No valid URLs found."), "warning");
-          return;
-        }
-        targets.value = urls.join("\n");
-        notify(t("bulk.imported", "Imported") + ` ${urls.length} URLs (${res.data.skipped || 0} skipped)`, "success");
-      } catch (error) {
-        notify(error.message || String(error), "error");
-      }
-    });
-
-    targetTools.appendChild(sitemapBtn);
-    targetTools.appendChild(bulkImportBtn);
-    targetsBlock.appendChild(targetTools);
-
-    targetsBlock.appendChild(create("small", "hint", t("scan.targets_hint", "Domains or URLs. SSRF-safe validation is enforced.")));
-
-    const keywordsBlock = create("div", "shell");
-
-    const keywordsWrap = create("div");
-    keywordsWrap.appendChild(create("label", "", t("scan.keywords", "Keywords"), { for: "keywords" }));
-    const keywords = create("input");
-    keywords.id = "keywords";
-    keywords.value = "casino";
-    keywords.placeholder = "casino, betting, slot";
-    keywordsWrap.appendChild(keywords);
-
-    const excludesWrap = create("div");
-    excludesWrap.appendChild(create("label", "", t("scan.exclude_keywords", "Exclude Keywords"), { for: "excludeKeywords" }));
-    const excludeKeywords = create("input");
-    excludeKeywords.id = "excludeKeywords";
-    excludeKeywords.placeholder = "example: test, demo";
-    excludesWrap.appendChild(excludeKeywords);
-
-    const optionsGrid = create("div", "grid-2");
-
-    const modeWrap = create("div");
-    modeWrap.appendChild(create("label", "", t("scan.keyword_mode", "Keyword Mode"), { for: "keywordMode" }));
-    const mode = create("select");
-    mode.id = "keywordMode";
-    [
-      ["exact", t("scan.mode_exact", "Exact/contains")],
-      ["regex", t("scan.mode_regex", "Regex")],
-    ].forEach(([value, label]) => {
-      const opt = create("option", "", label);
-      opt.value = value;
-      mode.appendChild(opt);
-    });
-    modeWrap.appendChild(mode);
-
-    const toggles = create("div", "shell");
-    const exactWrap = create("label", "", "");
-    const exact = create("input");
-    exact.id = "exactMatch";
-    exact.type = "checkbox";
-    exactWrap.appendChild(exact);
-    exactWrap.appendChild(document.createTextNode(" " + t("scan.exact_match", "Strict exact title match")));
-
-    const syncWrap = create("label", "", "");
-    const sync = create("input");
-    sync.id = "syncMode";
-    sync.type = "checkbox";
-    syncWrap.appendChild(sync);
-    syncWrap.appendChild(document.createTextNode(" " + t("scan.sync", "Run synchronously (small batches)")));
-
-    toggles.appendChild(exactWrap);
-    toggles.appendChild(syncWrap);
-
-    optionsGrid.appendChild(modeWrap);
-    optionsGrid.appendChild(toggles);
-
-    keywordsBlock.appendChild(keywordsWrap);
-    keywordsBlock.appendChild(excludesWrap);
-    keywordsBlock.appendChild(optionsGrid);
-
-    gridA.appendChild(targetsBlock);
-    gridA.appendChild(keywordsBlock);
-
-    form.appendChild(gridA);
-
-    const actionRow = create("div", "controls");
-    const startBtn = create("button", "", t("scan.start", "Start Scan"));
-    startBtn.type = "submit";
-
-    const legacyBtn = create("button", "secondary", t("scan.legacy_run", "Run Legacy Worker Pool"));
-    legacyBtn.type = "button";
-    legacyBtn.addEventListener("click", runLegacyBatch);
-
-    actionRow.appendChild(startBtn);
-    actionRow.appendChild(legacyBtn);
-
-    form.appendChild(actionRow);
-
-    const progress = create("progress", "progress");
-    progress.id = "scanProgress";
-    progress.max = 100;
-    progress.value = 0;
-    progress.setAttribute("aria-label", t("scan.progress", "Scan progress"));
-    form.appendChild(progress);
-
-    const progressText = create("div", "mono", "0/0");
-    progressText.id = "progressText";
-    form.appendChild(progressText);
-
-    form.addEventListener("submit", startScan);
-
-    formCard.appendChild(form);
-
-    const statsCard = create("section", "card");
-    const statsTitle = create("h2", "title", t("stats.title", "Scan Summary"));
-    statsCard.appendChild(statsTitle);
-
-    const statsHost = create("div");
-    statsHost.id = "statsHost";
-    statsCard.appendChild(statsHost);
-
-    const exportTitle = create("h3", "title", t("report.exports", "Exports"));
-    exportTitle.style.fontSize = "1rem";
-    statsCard.appendChild(exportTitle);
-
-    const exportHost = create("div", "controls");
-    exportHost.id = "exportHost";
-    statsCard.appendChild(exportHost);
-
-
-    const tableCard = create("section", "card");
-    tableCard.appendChild(create("h2", "title", t("table.title", "Findings")));
-    const tableHost = create("div");
-    tableHost.id = "resultTableHost";
-    tableCard.appendChild(tableHost);
-
-    return [formCard, statsCard, tableCard];
   };
 
-  const summaryPanel = () => null;
-  const findingsPanel = () => null;
+  const scanPanel = () => {
+    const locked = !canWrite();
+    const input = (id, attrs) => control("input", id, { type: "text", dir: "auto", locked, ...attrs });
+
+    const left = add(
+      create("div", "stack"),
+      field(
+        t("scan.targets", "Targets (one per line)"),
+        control("textarea", "targets", {
+          rows: "7", dir: "ltr", spellcheck: "false", placeholder: "example.com\nhttps://news.example.org", locked,
+        }),
+        t("scan.targets_hint", "Domains or URLs. SSRF-safe validation is enforced.")
+      ),
+      add(
+        create("div", "actions"),
+        button(t("sitemap.discover", "Discover from Sitemap"), {
+          kind: "secondary", icon: "map", id: "discoverSitemap", action: "discoverSitemap",
+          busyLabel: t("sitemap.searching", "Searching sitemap..."), locked, onClick: discoverSitemap,
+        }),
+        button(t("bulk.import", "Bulk Import"), {
+          kind: "secondary", icon: "paste", id: "bulkImport", locked, onClick: openBulkImport,
+        })
+      )
+    );
+
+    const right = add(
+      create("div", "stack"),
+      field(t("scan.keywords", "Keywords"), input("keywords", { value: "casino", placeholder: "casino, betting, slot" }),
+        t("scan.keywords_hint", "Separate with commas. If empty, casino is used.")),
+      field(t("scan.exclude_keywords", "Exclude Keywords"), input("excludeKeywords", { placeholder: "test, demo" }),
+        t("scan.exclude_hint", "Removes exact, case-sensitive matches from Keywords.")),
+      add(
+        create("div", "two"),
+        field(t("scan.keyword_mode", "Keyword Mode"), control("select", "keywordMode", {
+          value: "exact",
+          options: [
+            ["exact", t("scan.mode_exact", "Exact/contains")],
+            ["regex", t("scan.mode_regex", "Regex")],
+          ],
+          locked,
+        })),
+        add(
+          create("div", "opts"),
+          checkbox("exactMatch", t("scan.exact_match", "Strict exact title match"), locked),
+          checkbox("syncMode", t("scan.sync", "Run synchronously (small batches)"), locked)
+        )
+      )
+    );
+
+    const foot = add(
+      create("div", "scan-foot"),
+      add(
+        create("div", "actions"),
+        button(t("scan.start", "Start Scan"), {
+          type: "submit", id: "startScan", action: "startScan", busyLabel: t("scan.starting", "Starting scan..."), locked,
+        }),
+        button(t("scan.legacy_run", "Run Legacy Worker Pool"), {
+          kind: "secondary", id: "runLegacy", action: "runLegacy",
+          busyLabel: t("scan.legacy_running", "Running legacy pool..."), locked, onClick: runLegacyBatch,
+        })
+      ),
+      add(
+        create("div", "prog"),
+        add(
+          create("div", "prog-t"),
+          create("span", "", t("scan.progress", "Scan progress"), { id: "progLabel" }),
+          create("strong", "num", progress.text, { id: "progressText", dir: "ltr" })
+        ),
+        create("progress", "", undefined, { id: "scanProgress", max: "100", value: progress.value, "aria-labelledby": "progLabel" })
+      )
+    );
+
+    const form = add(create("form", "scan-form", undefined, { novalidate: true }), left, right, foot);
+    form.addEventListener("submit", startScan);
+    return panel("scan", t("scan.title", "New scan"), {},
+      locked && note(t("role.scan_readonly", "Your role can view the dashboard, tags and schedules. Scans and API tokens need the analyst or admin role.")),
+      form
+    );
+  };
 
   // ── Dashboard Panel ──────────────────────────────────────────
   const dashboardPanel = () => {
