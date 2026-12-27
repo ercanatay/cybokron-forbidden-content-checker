@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker;
 
+use ForbiddenChecker\Support\ConfigurationException;
 use ForbiddenChecker\Support\EnvLoader;
 use ForbiddenChecker\Support\StoragePermissions;
 
@@ -76,6 +77,7 @@ final class Config
             'max_checks_per_sync_scan' => self::int('FCC_MAX_CHECKS_PER_SYNC_SCAN', 50, 1),
             'max_queued_scans_per_user' => self::int('FCC_MAX_QUEUED_SCANS_PER_USER', 100, 1),
             'max_sitemap_requests' => self::int('FCC_MAX_SITEMAP_REQUESTS', 50, 1),
+            'allowed_ports' => self::ports('FCC_ALLOWED_PORTS', '80,443'),
             'allow_private_network' => self::bool('FCC_ALLOW_PRIVATE_NETWORK', false),
             'session_name' => self::string('FCC_SESSION_NAME', 'fcc_session'),
             'session_idle_sec' => self::int('FCC_SESSION_IDLE_SEC', 7200, 60),
@@ -120,6 +122,26 @@ final class Config
     private static function int(string $key, int $default, int $min): int
     {
         return max($min, (int) self::string($key, (string) $default));
+    }
+
+    /**
+     * @return array<int, int>|null null: every port ("*")
+     */
+    private static function ports(string $key, string $default): ?array
+    {
+        $value = trim(self::string($key, $default));
+        if ($value === '*') {
+            return null;
+        }
+
+        $ports = preg_split('/[\s,]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach ($ports as $port) {
+            if (preg_match('/^\d{1,5}$/D', $port) !== 1 || (int) $port < 1 || (int) $port > 65535) {
+                throw new ConfigurationException($key . ' must be a list of port numbers like 80,443, or * for every port.');
+            }
+        }
+
+        return array_map('intval', $ports);
     }
 
     /**

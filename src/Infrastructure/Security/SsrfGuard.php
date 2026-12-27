@@ -17,10 +17,12 @@ final class SsrfGuard
 
     /**
      * @param Closure(string): array<int, string>|null $resolver Replaces DNS in tests
+     * @param array<int, int>|null $allowedPorts null: every port
      */
     public function __construct(
         private readonly bool $allowPrivateNetwork = false,
-        private readonly ?Closure $resolver = null
+        private readonly ?Closure $resolver = null,
+        private readonly ?array $allowedPorts = null
     ) {
     }
 
@@ -40,7 +42,11 @@ final class SsrfGuard
         if ($host === null) {
             throw new \RuntimeException('Invalid URL host.');
         }
+        // Before the name is looked up, so a refused address causes no traffic at all.
         $port = $parts['port'] ?? Url::defaultPort($parts['scheme']);
+        if ($this->allowedPorts !== null && !in_array($port, $this->allowedPorts, true)) {
+            throw new \RuntimeException('Port ' . $port . ' is not allowed (FCC_ALLOWED_PORTS).');
+        }
 
         $addresses = $this->addresses($host);
         if ($addresses === []) {

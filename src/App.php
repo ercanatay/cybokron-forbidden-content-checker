@@ -104,7 +104,7 @@ final class App
         $urlNormalizer = new UrlNormalizer();
         $domainPolicy = new DomainPolicy($this->db->pdo());
         $httpClient = new SafeHttpClient(
-            new SsrfGuard((bool) $config['allow_private_network']),
+            new SsrfGuard((bool) $config['allow_private_network'], null, $config['allowed_ports']),
             (int) $config['request_timeout'],
             $domainPolicy->isAllowed(...)
         );

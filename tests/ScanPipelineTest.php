@@ -46,6 +46,7 @@ final class ScanPipelineTest extends TestCase
         $this->testScanLimits();
         $this->testWebhook();
         $this->testPrivateNetworkIsBlocked();
+        $this->testOnlyAllowedPortsAreRequested();
     }
 
     private function testKeywordMatching(): void
@@ -181,7 +182,7 @@ final class ScanPipelineTest extends TestCase
                 [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
                 $pipes,
                 null,
-                ['FCC_DB_PATH' => $this->tmpDir() . '/pipeline-open/storage/checker.sqlite', 'FCC_LOG_FILE' => $this->tmpDir() . '/bomb.log', 'FCC_ALLOW_PRIVATE_NETWORK' => '1', 'FCC_MAX_RETRIES' => '0'] + getenv()
+                ['FCC_DB_PATH' => $this->tmpDir() . '/pipeline-open/storage/checker.sqlite', 'FCC_LOG_FILE' => $this->tmpDir() . '/bomb.log', 'FCC_ALLOW_PRIVATE_NETWORK' => '1', 'FCC_ALLOWED_PORTS' => '*', 'FCC_MAX_RETRIES' => '0'] + getenv()
             );
             $this->assertSame(0, proc_close($process), 'The worker must survive.');
             $this->assertTrue(in_array($scans->getScanJob($id)['status'], ['completed', 'failed', 'partial'], true), 'The job must end.');
@@ -402,6 +403,40 @@ final class ScanPipelineTest extends TestCase
         $this->assertSame(0, count($app->sitemapDiscovery()->discover($this->site)['urls']));
     }
 
+    private function testOnlyAllowedPortsAreRequested(): void
+    {
+        $port = (int) parse_url($this->site, PHP_URL_PORT);
+        $elsewhere = $this->startServer($this->tmpDir() . '/site.php', $this->tmpDir());
+        $app = $this->createApp(true, 'ports', ['allowed_ports' => [$port]]);
+        $scan = static function (string $target) use ($app): array {
+            $job = $app->scan()->createScanJob(1, ['targets' => [$target], 'keywords' => ['item'], 'sync' => true]);
+            $job = $app->scan()->processScanJob((int) $job['id']);
+            return [$job['status'], (string) $app->scan()->getScanResults((int) $job['id'])[0]['error_message']];
+        };
+        $visited = function () use ($elsewhere): bool {
+            $hosts = is_file($this->tmpDir() . '/hosts') ? (string) file_get_contents($this->tmpDir() . '/hosts') : '';
+            @unlink($this->tmpDir() . '/hosts');
+            return str_contains($hosts, substr($elsewhere, 7));
+        };
+        $visited();
+
+        $this->assertSame('completed', $scan($this->site)[0]);
+        [$status, $error] = $scan($elsewhere);
+        $this->assertTrue($status === 'failed' && str_contains($error, 'SSRF_BLOCK: Port ' . parse_url($elsewhere, PHP_URL_PORT) . ' is not allowed'), $error);
+        $this->assertSame([], $app->sitemapDiscovery()->discover($elsewhere)['urls']);
+
+        // Neither a redirect nor a sitemap index opens another port.
+        file_put_contents($this->tmpDir() . '/elsewhere', $elsewhere);
+        $this->assertTrue(str_contains($scan($this->site . '/elsewhere')[1], 'SSRF_BLOCK_REDIRECT: Port '));
+        $app->sitemapDiscovery()->discover($this->site);
+        unlink($this->tmpDir() . '/elsewhere');
+        $this->assertSame(false, $visited(), 'Nothing may be sent to another port.');
+
+        // An installation without the setting uses the web ports only.
+        $this->assertTrue(str_contains($this->createApp(true, 'default-ports', [])->sitemapDiscovery()->discover($this->site)['errors'][0] ?? '', 'Failed to fetch'));
+        $this->assertSame(false, is_file($this->tmpDir() . '/hosts'));
+    }
+
     /**
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
@@ -418,12 +453,13 @@ final class ScanPipelineTest extends TestCase
         $this->app->pdo()->exec('DELETE FROM domain_circuit');
     }
 
-    private function createApp(bool $allowPrivateNetwork): App
+    /** @param array<string, mixed> $config The fixture site has a random port, so every port is open by default */
+    private function createApp(bool $allowPrivateNetwork, ?string $name = null, array $config = ['allowed_ports' => null]): App
     {
-        $root = $this->tmpDir() . '/pipeline-' . ($allowPrivateNetwork ? 'open' : 'closed');
+        $root = $this->tmpDir() . '/pipeline-' . ($name ?? ($allowPrivateNetwork ? 'open' : 'closed'));
         mkdir($root);
 
-        return new App(array_replace(Config::load($root), ['allow_private_network' => $allowPrivateNetwork, 'max_retries' => 0]));
+        return new App(array_replace(Config::load($root), ['allow_private_network' => $allowPrivateNetwork, 'max_retries' => 0], $config));
     }
 
     private function assertThrows(callable $callback, ?string $message = null): void
