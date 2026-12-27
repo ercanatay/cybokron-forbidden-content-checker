@@ -910,7 +910,7 @@
     const { scan, legacy } = results;
     const count = (name) => Number(scan[`${name}_count`] || 0);
     const failed = count("failed") + count("partial") + count("cancelled");
-    const breakdown = failed > 0 && create("small", "", t("stats.failed_breakdown", "{failed} failed, {partial} partial, {cancelled} cancelled", {
+    const breakdown = failed > 0 && create("small", "", t("stats.failed_breakdown", "{failed}\u00a0failed, {partial}\u00a0partial, {cancelled}\u00a0cancelled", {
       failed: formatNumber(count("failed")),
       partial: formatNumber(count("partial")),
       cancelled: formatNumber(count("cancelled")),

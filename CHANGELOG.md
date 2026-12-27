@@ -6,6 +6,20 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Light and dark theme that follow the system setting, self-hosted fonts (IBM Plex Sans, JetBrains Mono) and a phone layout with a menu and finding cards.
+- Section links, a skip link, waiting, empty and error states in every panel, and field errors below empty required fields.
+- Matched keywords are highlighted in finding titles and URLs.
+- Notes and disabled controls for viewers, who cannot start scans, issue tokens or change tags and schedules.
+
+### Changed
+
+- Rebuilt the interface. API and server behavior are unchanged.
+- API token and bulk import use dialogs instead of browser prompts; a new token is shown once, even if copying fails. Revoking an update approval asks first.
+- Form values, focus and messages survive a language change. The password and MFA code are not kept.
+- Dates and numbers follow the selected language; times are shown in UTC. Language names replace locale codes.
+
 ### Security
 
 - `.env` is now loaded. It was documented but never read, so such installs kept the default secret and admin password. Check for a leftover `admin@example.com` account after upgrading.
@@ -31,6 +45,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 - CSV exports follow RFC 4180, XLSX files stay valid with control characters, and the PDF counts only real matches.
 - Updater backups include the SQLite write-ahead log, and validation uses the running PHP binary.
 - The test suite no longer writes to `storage/`.
+- Queued and running scans no longer look failed, and "Scan started" appears only after the server accepts the scan.
+- A failed update check is no longer reported as successful; an expired session leads to the login screen.
 
 ## [3.2.2] - 2026-02-12
 
