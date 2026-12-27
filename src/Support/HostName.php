@@ -39,11 +39,42 @@ final class HostName
 
         // A numeric last label makes the whole host an IPv4 address: 127.1, 0x7f000001, 2130706433.
         if (preg_match('/(?:^|\.)(?:\d+|0x[0-9a-f]*)$/D', $host) === 1) {
-            $address = gethostbyname($host);
-
-            return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false ? $address : null;
+            return self::ipv4($host);
         }
 
         return $host;
+    }
+
+    /**
+     * IPv4 address in any spelling that inet_aton() knows: one to four parts, decimal, octal ("0177")
+     * or hexadecimal ("0x7f"), where the last part fills the remaining bytes. Not left to the system,
+     * because C libraries disagree: glibc looks up hexadecimal hosts as names.
+     */
+    private static function ipv4(string $host): ?string
+    {
+        $parts = explode('.', $host);
+        $last = count($parts) - 1;
+        if ($last > 3) {
+            return null;
+        }
+
+        $address = 0;
+        foreach ($parts as $i => $part) {
+            $base = match (1) {
+                preg_match('/^0x[0-9a-f]+$/D', $part) => 16,
+                preg_match('/^0[0-7]*$/D', $part) => 8,
+                preg_match('/^[1-9][0-9]*$/D', $part) => 10,
+                default => null,
+            };
+            // Too large numbers become PHP_INT_MAX, which is beyond every limit.
+            $value = $base === null ? -1 : intval($part, $base);
+            $bytes = $i === $last ? 4 - $last : 1;
+            if ($value < 0 || $value >= 256 ** $bytes) {
+                return null;
+            }
+            $address += $value << ($i === $last ? 0 : 8 * (3 - $i));
+        }
+
+        return long2ip($address);
     }
 }
