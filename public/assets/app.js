@@ -2057,7 +2057,7 @@
   /** Marks the link of the panel that lies under the top bar while the page scrolls. */
   const watchSections = () => {
     sectionObserver?.disconnect();
-    const line = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const line = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar-space")) || 0;
     const panels = [...root.querySelectorAll(".page > .panel")];
     const known = sections().map(([id]) => id);
     sectionObserver = new IntersectionObserver(() => {

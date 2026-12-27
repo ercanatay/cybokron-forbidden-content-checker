@@ -38,8 +38,12 @@
 body{margin:0}
 :root{color-scheme:light dark}
 /* Keeps focused controls and section targets clear of the sticky bar. */
-html{scroll-padding-block-start:88px}
-@media (min-width:720px){html{scroll-padding-block-start:140px}}
+:root{--bar-space:88px}
+@media (min-width:720px){:root{--bar-space:140px}}
+html{scroll-padding-block-start:var(--bar-space)}
+/* The bar lies in that space, so focusing one of its controls would scroll the page up. */
+html:has(.bar :focus){scroll-padding-block-start:0}
+html:has(.bar :focus) .panel{scroll-margin-block-start:var(--bar-space)}
 .app{container-type:inline-size;background:var(--ground);color:var(--text);font:400 16px/1.5 var(--sans);min-height:100vh;position:relative;-webkit-text-size-adjust:100%}
 .app *,.app *::before,.app *::after{box-sizing:border-box}
 .app h1,.app h2,.app h3,.app p,.app ul,.app ol,.app dl,.app dd,.app figure{margin:0;padding:0}
