@@ -161,8 +161,13 @@ Open: `http://127.0.0.1:8080`
 
 ## Configuration
 
-Primary settings are loaded from environment variables.
+Primary settings are loaded from environment variables or a `.env` file in the project root.
 See: `.env.example`
+
+- Variables that already exist in the process environment take precedence over `.env`.
+- Values are literal: one pair of surrounding quotes is removed; there is no interpolation or inline comment support.
+- Relative `FCC_DB_PATH` / `FCC_LOG_FILE` values are resolved against the project root.
+- `FCC_ADMIN_EMAIL` / `FCC_ADMIN_PASSWORD` only seed the account on first run; changing them later does not update an existing user.
 
 Most important variables:
 
@@ -305,7 +310,8 @@ Run continuously:
 php bin/worker.php
 ```
 
-Stale running jobs are recovered on worker startup.
+Interrupted running jobs are recovered by the worker once they exceed `FCC_WORKER_STALE_AFTER_SEC`.
+Restart a long-running worker after changing `.env` or updating the code.
 
 ## Scheduled Scans
 
@@ -325,7 +331,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/schedules \
   }'
 ```
 
-Supported schedule intervals: `hourly`, `daily`, `weekly`, `monthly`, or a 5-part cron expression.
+Supported schedule intervals: `hourly`, `daily`, `weekly`, `monthly`, or a 5-part cron expression (numeric lists, ranges and steps; evaluated in UTC).
 
 ### Running Due Schedules
 
@@ -470,6 +476,14 @@ Checks currently included:
 - bulk import URL parsing and deduplication
 - scheduled scan lifecycle
 - dashboard statistics aggregation
+- `.env` loading and path resolution
+- cron expression evaluation
+- scan, schedule, sitemap and webhook flow against a local fixture site
+- report exports (CSV, JSON, XLSX, signed PDF)
+- concurrent queue claims and rate limiting
+- HTTP API (authentication, roles, error envelope)
+
+The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 
 GitHub Actions CI pipeline:
 
@@ -486,6 +500,8 @@ GitHub Actions CI pipeline:
 ### Authentication required
 
 - Use UI login or Bearer token.
+
+- Apache with PHP-FPM drops the `Authorization` header unless `CGIPassAuth On` is set (included in `public/.htaccess`; needs `AllowOverride AuthConfig` or `All`).
 
 ### CSRF errors
 

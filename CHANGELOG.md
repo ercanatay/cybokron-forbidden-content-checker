@@ -6,7 +6,31 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- No unreleased changes yet.
+### Security
+
+- `.env` is now loaded. It was documented but never read, so such installs kept the default secret and admin password. Check for a leftover `admin@example.com` account after upgrading.
+- Relative `FCC_DB_PATH` / `FCC_LOG_FILE` resolve against the project root instead of the working directory (`public/` under PHP-FPM).
+- API tokens with an ISO 8601 expiry are rejected on time; invalid or past expiry dates return `422`.
+- The legacy scan endpoint requires the `admin` or `analyst` role.
+
+### Fixed
+
+- Settings can be disabled with `0` (`FCC_UPDATE_ENABLED`, `FCC_UPDATE_REQUIRE_APPROVAL`, `FCC_MAX_RETRIES`, ...).
+- Bearer authentication behind Apache + PHP-FPM; `HEAD` requests; unexpected errors return the JSON envelope with status `500`.
+- "database is locked" and unique-key failures under concurrent requests or workers; `FCC_RATE_LIMIT_WINDOW_SEC` above 60 is honoured.
+- Keywords match regardless of case for Turkish, Cyrillic and other non-ASCII text, and across line breaks in link text.
+- Targets with a path are scanned themselves, not only the site's home page. Blocked or missing pages are reported as failed instead of clean.
+- `maxPages`, `maxResultsPerKeyword` and scan profile options are applied; invalid regular expressions and unknown profiles are rejected.
+- `mailto:`/`tel:` links are ignored, trailing slashes are kept and relative links resolve correctly.
+- Sitemap discovery follows redirects (WordPress core serves `/wp-sitemap.xml`), checking every hop against the SSRF policy.
+- Bulk import detects CSV files with full URLs and skips headers and labels.
+- 5-part cron expressions are evaluated instead of running hourly; due schedules run once even if a scan outlasts the scheduler interval or fails.
+- Interrupted jobs are recovered while the worker is running; synchronous scans are no longer picked up by the worker as well.
+- Finished scans can no longer be cancelled, and cancelling a running scan stops it.
+- The circuit breaker works with non-UTC PHP time zones.
+- CSV exports follow RFC 4180, XLSX files stay valid with control characters, and the PDF counts only real matches.
+- Updater backups include the SQLite write-ahead log, and validation uses the running PHP binary.
+- The test suite no longer writes to `storage/`.
 
 ## [3.2.2] - 2026-02-12
 
