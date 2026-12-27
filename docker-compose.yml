@@ -4,7 +4,12 @@ services:
     container_name: cybokron-forbidden-content-checker
     ports:
       # Reachable from this machine only; put a TLS reverse proxy in front of it.
-      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8080:8080"
+    # The server runs as www-data (33:33) and needs no privileges at all.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       FCC_APP_ENV: production
       FCC_APP_DEBUG: "0"
@@ -15,4 +20,5 @@ services:
       FCC_ADMIN_EMAIL: "${FCC_ADMIN_EMAIL:-admin@example.com}"
       FCC_ADMIN_PASSWORD: "${FCC_ADMIN_PASSWORD:?Set FCC_ADMIN_PASSWORD (at least 12 characters)}"
     volumes:
+      # On Linux it must belong to the user of the container: sudo chown -R 33:33 storage
       - ./storage:/var/www/html/storage

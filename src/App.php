@@ -30,11 +30,13 @@ use ForbiddenChecker\Infrastructure\Db\Migrator;
 use ForbiddenChecker\Infrastructure\Export\ReportExporter;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
+use ForbiddenChecker\Infrastructure\Notification\WebhookSigner;
 use ForbiddenChecker\Infrastructure\Observability\MetricsService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
 use ForbiddenChecker\Infrastructure\Security\Credentials;
 use ForbiddenChecker\Infrastructure\Security\CsrfTokenManager;
 use ForbiddenChecker\Infrastructure\Security\RateLimiter;
+use ForbiddenChecker\Infrastructure\Security\ReportSigner;
 use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
 use ForbiddenChecker\Infrastructure\Update\CommandRunner;
@@ -57,6 +59,7 @@ final class App
     private QueueService $queueService;
     private MetricsService $metricsService;
     private ReportExporter $reportExporter;
+    private ReportSigner $reportSigner;
     private UpdateService $updateService;
     private UpdateApplier $updateApplier;
     private TagService $tagService;
@@ -99,12 +102,13 @@ final class App
             (int) $config['api_token_max_days'],
             new AuditLog($this->db->pdo(), (int) $config['audit_retention_days'])
         );
+        $this->authService->encryptMfaSecrets();
         $this->userService = new UserService($this->db->pdo(), $this->authService);
 
         $urlNormalizer = new UrlNormalizer();
         $domainPolicy = new DomainPolicy($this->db->pdo());
         $httpClient = new SafeHttpClient(
-            new SsrfGuard((bool) $config['allow_private_network']),
+            new SsrfGuard((bool) $config['allow_private_network'], null, $config['allowed_ports']),
             (int) $config['request_timeout'],
             $domainPolicy->isAllowed(...)
         );
@@ -126,7 +130,13 @@ final class App
             new NotificationService(
                 $this->db->pdo(),
                 $this->logger,
+                new SafeHttpClient(
+                    new SsrfGuard((bool) $config['allow_private_network'], internalHosts: $config['webhook_internal_hosts'], requireHttps: true),
+                    min(8, (int) $config['request_timeout'])
+                ),
                 (string) $config['webhook_url'],
+                $this->webhookSecret(),
+                (int) $config['max_retries'],
                 (bool) $config['email_enabled'],
                 (string) $config['email_from']
             ),
@@ -148,7 +158,8 @@ final class App
         $this->bulkImportService = new BulkImportService($urlNormalizer);
         $this->dashboardService = new DashboardService($this->db->pdo());
 
-        $this->reportExporter = new ReportExporter($this->db->pdo(), (string) $config['report_dir'], (string) $config['app_secret']);
+        $this->reportSigner = new ReportSigner((string) $config['report_key_file']);
+        $this->reportExporter = new ReportExporter($this->db->pdo(), (string) $config['report_dir'], $this->reportSigner);
 
         $versionComparator = new VersionComparator();
         $stateRepository = new UpdateStateRepository($this->db->pdo());
@@ -193,6 +204,12 @@ final class App
     public function config(): array
     {
         return $this->config;
+    }
+
+    /** Signs webhooks that have no secret of their own. */
+    public function webhookSecret(): string
+    {
+        return (string) $this->config['webhook_secret'] ?: WebhookSigner::derivedSecret((string) $this->config['app_secret']);
     }
 
     public function pdo(): PDO
@@ -243,6 +260,11 @@ final class App
     public function reports(): ReportExporter
     {
         return $this->reportExporter;
+    }
+
+    public function reportSigner(): ReportSigner
+    {
+        return $this->reportSigner;
     }
 
     public function updates(): UpdateService

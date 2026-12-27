@@ -132,6 +132,7 @@ final class FeatureController extends ApiController
 
         try {
             $tag = $this->app->tags()->createTag((int) $user['id'], $name, $color);
+            $this->audit($user, 'tag.created', ['id' => (int) $tag['id'], 'name' => $name]);
             Response::envelopeSuccess(['tag' => $tag], [], 201);
         } catch (\Throwable $e) {
             Response::envelopeError(
@@ -187,12 +188,17 @@ final class FeatureController extends ApiController
             return;
         }
 
-        if ($this->app->scan()->getScanJob($scanJobId) === null) {
+        $scan = $this->app->scan()->getScanJob($scanJobId);
+        if ($scan === null) {
             Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+        if (!$this->requireOwner($user, (int) $scan['created_by'], $locale)) {
             return;
         }
 
         $this->app->tags()->attachTags($scanJobId, array_map('intval', $tagIds));
+        $this->audit($user, 'scan.tagged', ['id' => $scanJobId, 'tagIds' => array_slice(array_map('intval', $tagIds), 0, 100)]);
         $tags = $this->app->tags()->getTagsForScanJob($scanJobId);
         Response::envelopeSuccess(['scanJobId' => $scanJobId, 'tags' => $tags]);
     }
@@ -273,6 +279,15 @@ final class FeatureController extends ApiController
         $scheduleId = (int) ($params['id'] ?? 0);
         $payload = $request->json();
         $active = (bool) ($payload['active'] ?? true);
+
+        $schedule = $this->app->schedules()->getSchedule($scheduleId);
+        if ($schedule === null) {
+            Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+        if (!$this->requireOwner($user, (int) $schedule['created_by'], $locale)) {
+            return;
+        }
 
         $this->app->schedules()->toggleSchedule($scheduleId, $active);
         $this->audit($user, 'schedule.toggled', ['id' => $scheduleId, 'active' => $active]);

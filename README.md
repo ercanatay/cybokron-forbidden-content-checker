@@ -2,59 +2,57 @@
 
 Cybokron Forbidden Content Checker is a secure, multilingual, WordPress-first scanning platform for detecting forbidden keywords across websites at scale.
 
-Current release: **[v3.3.1](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.1)** (December 27, 2026)
+Current release: **[v3.3.2](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.2)** (December 28, 2026)
 
-Security release. Included changes in this release:
-- No default credentials: published example secrets and passwords are refused, and accounts are managed with `php bin/user.php`.
-- Scans connect only to the address that passed the SSRF check, and the domain policy applies to every request: pages, redirects, sitemaps and next pages.
-- API token scopes are enforced (`403` without the scope, `422` for unknown scopes). Tokens can be listed and revoked, and new ones expire after 90 days by default.
-- Sessions are checked against the database for every request, so role changes, revocation and disabled accounts take effect at once.
-- Repeated failed logins are delayed, an MFA code works once, and visitors cannot use up the rate limit of logged-in users.
-- Updates install exactly the approved commit, and `rolled_back` is reported only after the old code has been verified.
+Security and accessibility release. Included changes in this release:
+- PDF reports have a standard signature over the whole document, including all findings. Recipients check it with `php bin/verify-report.php` or a PDF reader.
+- Webhooks are signed and pass the SSRF check. Scans connect to ports 80 and 443 only, unless you allow others.
+- Only the creator of a record and administrators can change it. MFA secrets are encrypted in the database.
+- The Docker container runs without root and capabilities. The base image and the CI actions are pinned.
+- Comparisons tell findings that are gone from findings that are only hidden by a rule.
+- The interface says what a scan checks, the phone menu and the keyboard focus behave as expected, and a page without JavaScript explains itself.
 
 Upgrade notes:
-- `FCC_APP_SECRET` must be set to a value of your own; otherwise the application answers `503 setup_required`.
-- Recommended in `.env`: `FCC_APP_DEBUG=0`. Set `FCC_COMPAT_LEGACY_ENABLED=0` if nothing uses `/forbidden_checker.php`, `FCC_UPDATE_ALLOW_ZIP_FALLBACK=0` for git installations (without git it turns updates off), and `FCC_TRUSTED_PROXIES` behind a reverse proxy.
-- Restart the worker after the update. All users have to log in again once.
-- Review existing API tokens and suppression rules. Older tokens without an expiry stay valid until they are revoked (`php bin/user.php tokens`), and older broad rules stay active.
-- Prometheus needs a token with the scope `metrics:read`; `/metrics` is no longer public.
-- Web server, worker and cron must run as the same user, unless the database is group-writable.
+- Back up the database and `.env` first. MFA secrets are encrypted at the first start, and version 3.3.1 cannot read them afterwards.
+- Set `FCC_ALLOWED_PORTS` if you scan other ports than 80 and 443.
+- Webhooks need HTTPS and a public address. List receivers in your own network in `FCC_WEBHOOK_INTERNAL_HOSTS`.
+- The PHP extension `zlib` is required. Restart the worker after the update.
+- Docker: the container listens on port 8080 instead of 80. On Linux run `sudo chown -R 33:33 storage`.
+- If you maintain a copy of this repository on GitHub, turn on private vulnerability reporting (Settings, Security), so that problems can be reported confidentially.
 
-Latest release highlights:
-- Oversized answers no longer stop the worker, and a job is given up after three interruptions. Targets, keywords and sitemap requests have limits.
-- CSV reports neutralize formulas; XLSX cells are written as text.
-- Findings hidden by suppression rules are stored and counted in scans and reports (`?includeSuppressed=1` lists them). Changes of rules and settings are audited.
-- `Content-Security-Policy` and other security headers, restricted file permissions, and a `.dockerignore` that keeps `.env` and `storage/` out of the image.
-- New settings for limits, sessions, tokens, proxies, audit retention and HSTS, see [Configuration](#configuration).
+[docs/SECURITY.md](docs/SECURITY.md#upgrading-from-331) has the details. If you come from 3.3.0 or earlier, read the notes for [v3.3.1](#what-is-new-in-v331) as well.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full list and [Security Model](#security-model) for what is covered and what is not.
+See [CHANGELOG.md](CHANGELOG.md) for the full list and [docs/SECURITY.md](docs/SECURITY.md) for safe settings, what is covered and what is not.
+
+> **What a scan checks:** only the text of links, not the text of pages, scripts or images. "No findings" does not prove that a site is clean, see [What a scan does not find](docs/SECURITY.md#what-a-scan-does-not-find).
 
 ## Table of Contents
 
 1. Overview
 2. Screenshots
-3. What Is New in v3.3.1
-4. What Is New in v3.3
-5. What Is New in v3.2
-6. Core Capabilities
-7. Architecture
-8. Requirements
-9. Quick Start
-10. Configuration
-11. Security Model
-12. API Reference
-13. Queue and Worker
-14. Scheduled Scans
-15. Internationalization (10 languages)
-16. Tags
-17. Reporting and Exports
-18. Monitoring and Operations
-19. Automatic Updater
-20. Compatibility and Migration
-21. Testing and CI
-22. Troubleshooting
-23. Changelog and Release Policy
-24. License
+3. What Is New in v3.3.2
+4. What Is New in v3.3.1
+5. What Is New in v3.3
+6. What Is New in v3.2
+7. Core Capabilities
+8. Architecture
+9. Requirements
+10. Quick Start
+11. Configuration
+12. Security Model
+13. API Reference
+14. Queue and Worker
+15. Scheduled Scans
+16. Internationalization (10 languages)
+17. Tags
+18. Reporting and Exports
+19. Monitoring and Operations
+20. Automatic Updater
+21. Compatibility and Migration
+22. Testing and CI
+23. Troubleshooting
+24. Changelog and Release Policy
+25. License
 
 ## Overview
 
@@ -104,6 +102,18 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 
 <img src="docs/screenshots/mobile.png" alt="Findings shown as cards on a phone-width screen" width="390">
 
+## What Is New in v3.3.2
+
+- **PDF reports**: standard signature (RSA-3072, SHA-256), all findings attached as JSON, `bin/verify-report.php`, certificate from `bin/keys.php` or `GET /reports/certificate`
+- **Webhooks**: signed as described by [Standard Webhooks](https://www.standardwebhooks.com), sent through the SSRF guard, repeated after temporary failures
+- **Ownership**: analysts change their own scans, schedules and rules only (`403`, `not_owner`); reading stays shared
+- **MFA**: secrets are encrypted with AES-256-GCM
+- **Scanning**: `FCC_ALLOWED_PORTS`, IPv6 spellings of IPv4 addresses follow the domain policy, names with letters like `ş` work on macOS
+- **Comparisons**: `suppressed` and `was_suppressed` next to `new` and `resolved`; hidden findings are counted in trends and on the dashboard
+- **Docker and CI**: `www-data` on port 8080, no capabilities, base image pinned by digest, actions pinned to commits, `tests/docker-smoke.sh`
+- **Interface**: note on what a scan checks in 10 languages; the phone menu closes when it is left and with `Esc`; focus is kept after login and logout; screen readers get each message once; explanation when JavaScript is off
+- **Documentation**: [docs/SECURITY.md](docs/SECURITY.md) with threat model, safe settings and accepted risks
+
 ## What Is New in v3.3.1
 
 - **API tokens**: enforced scopes, `GET /auth/tokens`, `DELETE /auth/tokens/{id}`, 90 days default lifetime
@@ -112,6 +122,29 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 - **Limits**: size of answers, scans, sitemaps and request bodies (`422 limit_exceeded`, `413`)
 - **Monitoring**: `/metrics` needs a login or a `metrics:read` token, `/readyz` returns no queue length
 - **Updater**: approval bound to a commit, verified rollback, no zip archive over a git repository
+
+In detail:
+
+- No default credentials: published example secrets and passwords are refused, and accounts are managed with `php bin/user.php`.
+- Scans connect only to the address that passed the SSRF check, and the domain policy applies to every request: pages, redirects, sitemaps and next pages.
+- API token scopes are enforced (`403` without the scope, `422` for unknown scopes). Tokens can be listed and revoked, and new ones expire after 90 days by default.
+- Sessions are checked against the database for every request, so role changes, revocation and disabled accounts take effect at once.
+- Repeated failed logins are delayed, an MFA code works once, and visitors cannot use up the rate limit of logged-in users.
+- Updates install exactly the approved commit, and `rolled_back` is reported only after the old code has been verified.
+- Oversized answers no longer stop the worker, and a job is given up after three interruptions. Targets, keywords and sitemap requests have limits.
+- CSV reports neutralize formulas; XLSX cells are written as text.
+- Findings hidden by suppression rules are stored and counted in scans and reports (`?includeSuppressed=1` lists them). Changes of rules and settings are audited.
+- `Content-Security-Policy` and other security headers, restricted file permissions, and a `.dockerignore` that keeps `.env` and `storage/` out of the image.
+- New settings for limits, sessions, tokens, proxies, audit retention and HSTS, see [Configuration](#configuration).
+
+Upgrade notes for 3.3.0 and earlier:
+
+- `FCC_APP_SECRET` must be set to a value of your own; otherwise the application answers `503 setup_required`.
+- Recommended in `.env`: `FCC_APP_DEBUG=0`. Set `FCC_COMPAT_LEGACY_ENABLED=0` if nothing uses `/forbidden_checker.php`, `FCC_UPDATE_ALLOW_ZIP_FALLBACK=0` for git installations (without git it turns updates off), and `FCC_TRUSTED_PROXIES` behind a reverse proxy.
+- Restart the worker after the update. All users have to log in again once.
+- Review existing API tokens and suppression rules. Older tokens without an expiry stay valid until they are revoked (`php bin/user.php tokens`), and older broad rules stay active.
+- Prometheus needs a token with the scope `metrics:read`; `/metrics` is no longer public.
+- Web server, worker and cron must run as the same user, unless the database is group-writable.
 
 ## What Is New in v3.3
 
@@ -142,12 +175,12 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 3. Optional TOTP MFA support
 4. Domain allowlist/denylist policy enforcement
 5. WordPress-first scan strategy with generic HTML fallback
-6. Include/exclude keyword model and regex mode
+6. Include/exclude keyword model and regex mode (excluding removes keywords from the search, it does not filter findings)
 7. Retry with backoff + jitter and per-domain circuit breaker
 8. False-positive suppression rules
 9. Historical scan records and immutable run outputs
-10. CSV/JSON/XLSX/Signed-PDF exports
-11. Webhook and email notifications
+10. CSV/JSON/XLSX exports, and PDF reports with a signature that others can verify
+11. Signed webhooks and email notifications
 12. Health/readiness/metrics endpoints
 13. Full i18n support for UI and API messages
 14. Sitemap.xml auto-discovery for target URL detection
@@ -185,6 +218,10 @@ bin/
   updater.php
   scheduler.php
   user.php
+  keys.php                         # webhook secret, certificate for reports
+  verify-report.php                # checks signed PDF reports
+docs/
+  SECURITY.md
 tests/
   run.php
 ```
@@ -199,6 +236,7 @@ tests/
   - `mbstring`
   - `openssl`
   - `pdo_sqlite`
+  - `zlib`
   - `zip` (recommended)
 - Apache/Nginx or PHP built-in server
 
@@ -227,6 +265,15 @@ docker compose up --build
 
 The port is bound to `127.0.0.1`. Put a reverse proxy with TLS in front of it to publish the service.
 
+The container runs as `www-data` without root, on port 8080. On Linux the mounted `storage/` must belong to that user: `mkdir -p storage && sudo chown -R 33:33 storage`. Update by building a new image; the built-in updater cannot change the code in the container.
+
+Queued scans and schedules need the worker and the scheduler:
+
+```bash
+docker compose exec -d app php bin/worker.php
+docker compose exec app php bin/scheduler.php --once   # every minute from cron
+```
+
 Open: `http://127.0.0.1:8080`
 
 ### Shared Hosting
@@ -249,11 +296,12 @@ See: `.env.example`
 
 Most important variables:
 
-- `FCC_APP_SECRET`: required, no default; published example values are refused. Changing it invalidates all API tokens
+- `FCC_APP_SECRET`: required, no default; published example values are refused. Changing it invalidates all API tokens and MFA secrets, see [docs/SECURITY.md](docs/SECURITY.md#changing-fcc_app_secret)
 - `FCC_DB_PATH`: SQLite path (default `storage/checker.sqlite`)
 - `FCC_LOG_FILE`: log output path
 - `FCC_DEFAULT_LOCALE`: default locale (recommended `en-US`)
 - `FCC_ALLOW_PRIVATE_NETWORK`: keep `0` unless fully trusted internal targets
+- `FCC_ALLOWED_PORTS`: ports that scans and sitemap discovery may connect to (default `80,443`; `*` for all)
 - `FCC_MAX_RESPONSE_BYTES`, `FCC_MAX_SITEMAP_BYTES`: decoded size of one answer of a scanned site (defaults 5 MB and 10 MB)
 - `FCC_MAX_TARGETS_PER_SCAN`, `FCC_MAX_KEYWORDS_PER_SCAN`, `FCC_MAX_CHECKS_PER_SCAN`, `FCC_MAX_CHECKS_PER_SYNC_SCAN`, `FCC_MAX_QUEUED_SCANS_PER_USER`, `FCC_MAX_SITEMAP_REQUESTS`: size of one scan (defaults 1000, 100, 10000, 50, 100, 50); a check is one keyword on one target
 - `FCC_SESSION_IDLE_SEC`, `FCC_SESSION_MAX_SEC`: a login ends after 2 hours without a request and after 12 hours in any case
@@ -264,7 +312,9 @@ Most important variables:
 - `FCC_COMPAT_LEGACY_ENABLED`: set to `0` to turn off the deprecated `/forbidden_checker.php` and its button
 - `FCC_AUDIT_RETENTION_DAYS`: age at which audit entries are removed (default 365)
 - `FCC_APP_DEBUG`: internal messages in answers; ignored while `FCC_APP_ENV=production`
-- `FCC_WEBHOOK_URL`: optional global webhook endpoint
+- `FCC_WEBHOOK_URL`: optional global webhook endpoint (HTTPS)
+- `FCC_WEBHOOK_SECRET`: signs webhooks; if empty it is derived from `FCC_APP_SECRET`. Show it with `php bin/keys.php webhook-secret`
+- `FCC_WEBHOOK_INTERNAL_HOSTS`: webhook receivers in your own network; only these may have a private address or use plain HTTP
 - `FCC_EMAIL_ENABLED`: set to `1` to enable email digest notifications
 - `FCC_UPDATE_ENABLED`: set to `1` to enable update checking/apply flow
 - `FCC_UPDATE_REPO`: GitHub repository slug (default `ercanatay/cybokron-forbidden-content-checker`)
@@ -300,8 +350,9 @@ Accounts that still have the example password of versions up to 3.3.0 cannot log
 - Role, account status and revocation are read again for every request
 - RBAC permissions:
   - `admin`: full administration
-  - `analyst`: scans, profiles, rules, reports
+  - `analyst`: scans, profiles, rules, reports; changes own records only
   - `viewer`: read-only access to scans/reports/metrics
+- One installation is one team: everybody sees all scans, reports and schedules. Only the creator of a record and administrators can cancel, tag, pause or switch it. Use separate installations for customers who must not see each other
 - API tokens need a scope for what they do, and never exceed the role of their owner:
 
 | Scope | Allows |
@@ -321,6 +372,7 @@ Accounts that still have the example password of versions up to 3.3.0 cannot log
 - SSRF protection for every request and redirect of a scan:
   - HTTP(S)-only enforcement
   - private/reserved IP blocking, IPv4 and IPv6
+  - ports 80 and 443 only (`FCC_ALLOWED_PORTS`)
   - connection to exactly the address that was checked
 - Domain policy controls (allow/deny), asked for every request and redirect. A denied domain covers its subdomains; an allowed one covers itself and its `www.` form. With an allowlist nothing else is scanned
 - Limits for the size of answers, scans, sitemaps and request bodies
@@ -329,8 +381,11 @@ Accounts that still have the example password of versions up to 3.3.0 cannot log
 - Storage readable by its owner only (`0700`/`0600`). Run web server, worker and cron as the same user, or make the database group-writable to keep group access
 - Circuit breaker for unstable or failing domains
 - Audit logging for logins, tokens, accounts, updates, scans and all changes of rules and settings
+- MFA secrets are encrypted with a key derived from `FCC_APP_SECRET`
+- Webhooks are signed ([Standard Webhooks](https://www.standardwebhooks.com)) and sent to public HTTPS addresses only, unless you name internal ones
+- PDF reports have a signature that others can verify
 
-Not covered: `mfa_secret` is stored unencrypted, webhooks are not signed, and the PDF signature can only be verified with `FCC_APP_SECRET`.
+[docs/SECURITY.md](docs/SECURITY.md) has the threat model, recommended settings, how to check webhooks and reports, accepted risks, and how to report a vulnerability.
 
 ## API Reference
 
@@ -376,10 +431,11 @@ Error:
 - `POST /scans`
 - `GET /scans/{id}`
 - `GET /scans/{id}/results` (`?includeSuppressed=1` lists hidden matches too)
-- `GET /scans/{id}/diff/{baselineId}`
+- `GET /scans/{id}/diff/{baselineId}`: `new` (with `was_suppressed`), `resolved`, `suppressed` (still there, but hidden by a rule) and `unchanged_count`
 - `POST /scans/{id}/cancel`
 - `GET /analytics/trends?period=day|week|month`
 - `GET /reports/{id}.{format}` where `format=csv|json|xlsx|pdf`
+- `GET /reports/certificate`: certificate for checking PDF reports (public; `404` before the first PDF report)
 - `GET /domain-policies`, `POST /domain-policies`, `DELETE /domain-policies/{id}`
 - `GET /suppression-rules`, `POST /suppression-rules`, `POST /suppression-rules/{id}/toggle` (`{"active": false}`)
 - `GET /scan-profiles`, `POST /scan-profiles`
@@ -396,7 +452,7 @@ Error:
 - `GET /schedules`, `POST /schedules`, `POST /schedules/{id}/toggle`, `DELETE /schedules/{id}`
 - `GET /dashboard`
 
-Requests beyond a limit get `422` with the code `limit_exceeded` and the name of the limit in `details.field`; bodies above 2 MB get `413`, too many requests `429`. `POST /auth/login` accepts `application/json` only.
+Requests beyond a limit get `422` with the code `limit_exceeded` and the name of the limit in `details.field`; bodies above 2 MB get `413`, too many requests `429`. Changing a record of somebody else gets `403` with `details.reason` `not_owner`. `POST /auth/login` accepts `application/json` only.
 
 ### Example: Create Scan
 
@@ -516,13 +572,22 @@ Available report outputs:
 - `csv` (UTF-8 BOM). Text that a spreadsheet would run as a formula starts with an apostrophe
 - `json` (full structured metadata)
 - `xlsx`
-- `pdf` (signed summary with HMAC)
+- `pdf` (summary, with all findings as an attached JSON file and a signature over both)
 
 All formats tell how many matches were hidden by suppression rules; JSON lists them under `suppressed`.
 
 Report endpoint:
 
 - `GET /api/v1/reports/{scanId}.{format}`
+
+Check a PDF report, also on another computer:
+
+```bash
+php bin/keys.php report-certificate > report-certificate.pem      # on the server, once
+php bin/verify-report.php scan-42.pdf --key report-certificate.pem
+```
+
+See [Signed PDF reports](docs/SECURITY.md#signed-pdf-reports).
 
 ## Monitoring and Operations
 
@@ -541,7 +606,7 @@ Updater mode is designed for VPS/dedicated deployments where shell + write acces
 - Check policy: periodic (`FCC_UPDATE_CHECK_INTERVAL_SEC`) or manual API/CLI check
 - Apply policy: admin approval required by default
 - Apply execution: CLI/cron only (no in-request web apply)
-- Approval is bound to the commit of the tag. If the tag is moved later, the approval is void and nothing is installed.
+- Approval is bound to the commit of the tag. If the tag is moved later, the approval is void and nothing is installed. Signatures of tags are not checked, see [docs/SECURITY.md](docs/SECURITY.md#updates).
 - A git repository is updated by git only. If git refuses (local changes, diverged branch, moved tag), the update stops.
 - Installations without git use the release archive of the approved commit. New code is unpacked and checked in `.fcc-update-*` inside the project before it replaces the old code.
 - Safety: DB backup + code snapshot (the 5 newest are kept in `storage/backups/updater`), and a rollback that is verified file by file. `rolled_back` means the old code is back; `failed` means that nothing was changed or, with `rollbackSucceeded: false`, that manual work is needed.
@@ -607,7 +672,8 @@ Checks currently included:
 - `.env` loading and path resolution
 - cron expression evaluation
 - scan, schedule, sitemap and webhook flow against a local fixture site
-- report exports (CSV, JSON, XLSX, signed PDF)
+- report exports (CSV, JSON, XLSX), PDF signature and its verification
+- webhook signature, retries and address check
 - concurrent queue claims and rate limiting
 - HTTP API (authentication, roles, error envelope)
 - sessions, token scopes of every route, login throttling, security headers
@@ -616,12 +682,13 @@ Checks currently included:
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 
-In v3.3.1 it makes 3558 assertions with Chrome and Apache installed. Without them the interface or `.htaccess` test is skipped, and the last line says so.
+The suite makes 4483 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` two assertions are left out.
 
 GitHub Actions CI pipeline:
 
 - PHP lint for all `.php` files
 - test run via `php tests/run.php`
+- `tests/docker-smoke.sh`: builds the image, starts it and checks that it has no secrets and no root (needs Docker, also runs locally)
 
 ## Troubleshooting
 
@@ -644,6 +711,11 @@ GitHub Actions CI pipeline:
 
 - Target resolves to blocked private/reserved address.
 - Set `FCC_ALLOW_PRIVATE_NETWORK=1` only in trusted environments.
+- `Port ... is not allowed`: add the port to `FCC_ALLOWED_PORTS`.
+
+### Webhooks do not arrive
+
+- The log names the reason. Receivers without HTTPS or in your own network must be listed in `FCC_WEBHOOK_INTERNAL_HOSTS`.
 
 ### XLSX export issues
 

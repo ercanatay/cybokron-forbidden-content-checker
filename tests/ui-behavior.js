@@ -17,7 +17,10 @@
     "/api/v1/dashboard": { overview: {}, top_keywords: [] },
     "/api/v1/tags": { items: [] },
     "/api/v1/schedules": {
-      items: [{ id: 1, name: "Nightly", schedule_cron: "1,".repeat(29) + "10", is_active: 1, next_run_at: null }],
+      items: [
+        { id: 1, name: "Nightly", schedule_cron: "1,".repeat(29) + "10", is_active: 1, next_run_at: null, created_by: 1 },
+        { id: 2, name: "Of a colleague", schedule_cron: "daily", is_active: 1, next_run_at: null, created_by: 2 },
+      ],
     },
     "/api/v1/updates/status": { update },
     "/api/v1/scans/1": { scan },
@@ -40,6 +43,17 @@
     domain: "a.example", status: "completed", casinoResults: [["Legacy title", "https://a.example/casino"]], extraKeywordResults: [], error: null,
   };
   const notice = () => el("#noticeHost .toast p")?.textContent;
+  // Every live region around a message announces it.
+  const LIVE = "[role=status], [role=alert], [role=log], [aria-live]";
+  const emptyRegions = [...document.querySelectorAll(`#noticeHost ${LIVE.replaceAll(", ", ", #noticeHost ")}`)];
+  const checkAnnouncement = (name, key, role) => {
+    const regions = [...document.querySelectorAll(LIVE)].filter((region) => region.textContent.includes(messages[key]));
+    check(
+      `${name} is announced once, as ${role}`,
+      regions.length === 1 && regions[0].getAttribute("role") === role && emptyRegions.includes(regions[0]),
+      regions.map((region) => region.cloneNode().outerHTML).join()
+    );
+  };
 
   const run = async () => {
     await settle();
@@ -52,6 +66,7 @@
     check("no legacy request while a scan starts", !waiting.some(({ url }) => url === "/forbidden_checker.php"));
     await answer("/api/v1/scans", { success: true, data: { scan } }, 201);
     check("hidden matches are mentioned", el("#statsHost").textContent.includes(messages["stats.suppressed"].replace("{count}", "3")), el("#statsHost").textContent);
+    check("the findings say what was checked", el("#findings").textContent.includes(messages["table.scope"]), el("#findings").textContent);
     check("both runs are open after the scan", !el("#startScan").disabled && !el("#runLegacy").disabled);
 
     el("#runLegacy").click();
@@ -85,6 +100,7 @@
     press("#approveUpdate", "update.approving");
     await answer("/api/v1/updates/approve", failure("update_approval_failed"), 422);
     checkNotice("approval error is translated", "error.update_approve");
+    checkAnnouncement("an error", "error.update_approve", "alert");
 
     press("#checkUpdates", "update.checking");
     await answer("/api/v1/updates/check", failure("update_check_failed"), 500);
@@ -108,6 +124,12 @@
     press("#logoutBar", "auth.logging_out");
     await answer("/api/v1/auth/logout", failure("internal_error"), 500);
     checkNotice("internal error is translated", "error.internal");
+    checkAnnouncement("the next error", "error.internal", "alert");
+    check("a message replaces the one before", document.querySelectorAll("#noticeHost .toast").length === 1);
+    el("#createSchedule").click();
+    checkAnnouncement("a warning", "schedules.fill_required", "alert");
+    el("#noticeHost .toast .icon-btn").click();
+    check("a closed message leaves its region empty", emptyRegions.length === 2 && emptyRegions.every((region) => region.isConnected && !region.hasChildNodes()));
 
     // Page position and sticky bar.
     document.activeElement.blur();
@@ -130,15 +152,68 @@
     const cron = el("#schedulesHost .sc-meta bdi").getBoundingClientRect();
     check("a long cron expression wraps", cron.right <= host.right + 1, `${cron.right} > ${host.right}`);
 
+    // The phone menu closes when somebody goes on elsewhere, and with Escape from everywhere.
+    const menuIsOpen = () => !el("#menu").hidden && el("#menuToggle").getAttribute("aria-expanded") === "true";
+    const fire = (target, type, init) => target.dispatchEvent(new (type === "keydown" ? KeyboardEvent : PointerEvent)(type, { bubbles: true, composed: true, ...init }));
+    const top = () => el("#scan").getBoundingClientRect().top;
+    const topBefore = top();
+    const openMenu = () => {
+      fire(el("#menuToggle svg"), "pointerdown");
+      el("#menuToggle").focus();
+      el("#menuToggle").click();
+    };
+    openMenu();
+    check("the menu opens over the page", menuIsOpen() && top() === topBefore, `${topBefore} -> ${top()}`);
+    el("#menu-scan").focus();
+    fire(el("#menu-scan"), "pointerdown");
+    el("#logoutMenu").focus();
+    check("the menu stays open while it is used", menuIsOpen());
+    el("#targets").focus();
+    check("the menu closes when focus leaves it", !menuIsOpen() && document.activeElement === el("#targets"), document.activeElement.id);
+    openMenu();
+    fire(el("#scan"), "pointerdown");
+    check("the menu closes when the page is pressed", !menuIsOpen());
+    openMenu();
+    document.activeElement.blur();
+    fire(document.body, "keydown", { key: "Escape" });
+    check("Escape closes the menu from everywhere", !menuIsOpen() && document.activeElement === el("#menuToggle"), document.activeElement.id);
+    el("#targets").focus();
+    fire(el("#targets"), "keydown", { key: "Escape" });
+    check("Escape moves nothing while the menu is closed", document.activeElement === el("#targets"), document.activeElement.id);
+    openMenu();
+    el("#issueTokenMenu").focus();
+    el("#issueTokenMenu").click();
+    fire(document.activeElement, "keydown", { key: "Escape" });
+    check("the menu stays open behind its dialog", menuIsOpen() && el("dialog").contains(document.activeElement), document.activeElement.id);
+    el("dialog .btn.secondary").click();
+    check("focus returns from the dialog to the menu", menuIsOpen() && document.activeElement === el("#issueTokenMenu"), document.activeElement.id);
+    fire(document.activeElement, "keydown", { key: "Escape" });
+    check("Escape closes the menu from inside", !menuIsOpen() && document.activeElement === el("#menuToggle"), document.activeElement.id);
+
     // Next login, with the legacy endpoint turned off.
     window.__FCC_STATE__.legacyEnabled = false;
     el("#logoutBar").click();
     await answer("/api/v1/auth/logout", { success: true, data: {} });
+    check("focus is in the first field after the logout", document.activeElement === el("#loginEmail"), document.activeElement.id);
+    checkAnnouncement("the logout", "auth.logged_out", "status");
     el("#loginEmail").value = "a@example.com";
     el("#loginPassword").value = "x";
     el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
     await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["admin"] }, csrfToken: "y" } });
+    check("focus is on the heading of the page after the login", document.activeElement === el("main #scan-h"), document.activeElement.id);
+    check("the heading is no tab stop", el("#scan-h").tabIndex === -1, el("#scan-h").tabIndex);
+    checkAnnouncement("the login", "auth.logged_in", "status");
     check("the legacy button follows the switch of the endpoint", el("#startScan") && !el("#runLegacy"), el("#app").textContent.slice(0, 200));
+
+    const canToggle = () => [1, 2].map((id) => !el(`#toggleSchedule-${id}`).disabled).join();
+    check("an administrator changes every schedule", canToggle() === "true,true", canToggle());
+    el("#logoutBar").click();
+    await answer("/api/v1/auth/logout", { success: true, data: {} });
+    el("#loginEmail").value = "b@example.com";
+    el("#loginPassword").value = "x";
+    el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["analyst"] }, csrfToken: "z" } });
+    check("an analyst changes own schedules only", canToggle() === "true,false", canToggle());
 
     check("the page respects its Content-Security-Policy", window.__cspViolations.length === 0, window.__cspViolations.join("; "));
   };

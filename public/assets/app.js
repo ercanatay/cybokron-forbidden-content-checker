@@ -337,7 +337,7 @@
     closeNotice();
 
     const kind = NOTICE_ICONS[type] ? type : "info";
-    const box = create("div", `toast ${kind}`, undefined, { role: ["error", "warning"].includes(kind) ? "alert" : "status" });
+    const box = create("div", `toast ${kind}`);
     const text = create("p", "", textOf(message));
     const close = iconButton("x", t("action.close", "Close"), closeNotice);
     add(box, icon(NOTICE_ICONS[kind]), text, close);
@@ -349,7 +349,8 @@
         current.cameFrom = { el: from, id: from.id, panel: from.closest(".panel")?.id };
       }
     });
-    byId("noticeHost").appendChild(box);
+    // The region announces the message, politely or at once; a role on the box would do it again.
+    byId(["error", "warning"].includes(kind) ? "noticeAlert" : "noticeStatus").appendChild(box);
 
     if (kind === "success") {
       // Nobody sees a message behind an open dialog, so its time starts when the dialog closes.
@@ -960,7 +961,10 @@
   };
 
   const findingsPanel = () =>
-    panel("findings", t("table.title", "Findings"), {}, create("div", "", undefined, { id: "resultTableHost" }));
+    panel("findings", t("table.title", "Findings"), {
+      // Nobody should take "no findings" for more than it is.
+      subtitle: t("table.scope", "Only the text of links is checked, not the text of pages, scripts or images. A target without findings is not proven to be clean."),
+    }, create("div", "", undefined, { id: "resultTableHost" }));
 
   /** Swaps the content of a panel; the section stays, so links and scroll tracking keep their target. */
   const refreshPanel = (next) => {
@@ -1324,7 +1328,7 @@
       field(t("scan.keywords", "Keywords"), input("keywords", { value: "casino", placeholder: "casino, betting, slot" }),
         t("scan.keywords_hint", "Separate with commas. If empty, casino is used.")),
       field(t("scan.exclude_keywords", "Exclude Keywords"), input("excludeKeywords", { placeholder: "test, demo" }),
-        t("scan.exclude_hint", "Removes exact, case-sensitive matches from Keywords.")),
+        t("scan.exclude_hint", "Removes exact, case-sensitive matches from Keywords. Findings are not filtered.")),
       add(
         create("div", "two"),
         field(t("scan.keyword_mode", "Keyword Mode"), control("select", "keywordMode", {
@@ -1520,6 +1524,8 @@
   const scheduleRow = (schedule) => {
     const active = Number(schedule.is_active) === 1;
     const action = `toggleSchedule-${schedule.id}`;
+    // Everybody sees all schedules; only the creator and administrators change them.
+    const foreign = canWrite() && !isAdminUser() && Number(schedule.created_by) !== Number(state.user.id);
     const [day, time] = splitTimestamp(utcTimestamp(schedule.next_run_at));
     const info = add(
       create("div", "stack"),
@@ -1546,7 +1552,8 @@
       id: action,
       action,
       extra: `: ${schedule.name}`,
-      locked: !canWrite(),
+      locked: !canWrite() || foreign,
+      ...(foreign && { title: t("error.forbidden", "You do not have permission for this action.") }),
       onClick: async () => {
         setBusy(action, true);
         try {
@@ -2150,14 +2157,25 @@
       add(create("nav", "secnav", undefined, { "aria-label": t("nav.label", "Sections") }), list)
     );
     bar.querySelector("#menuToggle").classList.add("menu-btn");
-    bar.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && menuOpen) {
-        setMenu(false);
-        byId("menuToggle").focus();
-      }
-    });
     return bar;
   };
+
+  // The phone menu closes with Escape, and as soon as somebody goes on elsewhere. A dialog that was
+  // opened from the menu belongs to it: focus returns to the menu when the dialog closes.
+  const leaveMenu = (event) => {
+    const inside = event.composedPath().some((el) => ["menu", "menuToggle"].includes(el.id) || el.localName === "dialog");
+    if (menuOpen && !inside) {
+      setMenu(false);
+    }
+  };
+  document.addEventListener("focusin", leaveMenu);
+  document.addEventListener("pointerdown", leaveMenu);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && menuOpen && !dialog) {
+      setMenu(false);
+      byId("menuToggle").focus();
+    }
+  });
 
   // ── Screens ─────────────────────────────────────────────────
   // Bar widths of the login pattern; "m" is the marked one.
@@ -2258,10 +2276,12 @@
     } else {
       window.scrollTo(0, 0);
       if (shownView === "login" || shownView === "app") {
-        // A new screen is read from its start, as after loading a page.
-        root.tabIndex = -1;
-        root.focus({ preventScroll: true });
-        root.removeAttribute("tabindex");
+        // The old screen took the focus with it. The notice tells screen readers what has happened.
+        const start = byId(state.user ? "scan-h" : "loginEmail");
+        if (state.user) {
+          start.tabIndex = -1;
+        }
+        start.focus();
       }
     }
     shownView = view;

@@ -1,12 +1,24 @@
 # Secrets, data and history must not become part of the image.
-.env
-.env.*
+**/.env
+**/.env.*
 !.env.example
 storage
 .fcc-update-*
-.git
-.github
-.Jules
 **/*.log
 **/*.sqlite
+**/*.sqlite-*
+**/*.pem
+**/*.key
+.git
+.gitattributes
+.gitignore
+.github
+.Jules
+.jules
+**/.DS_Store
+# Not needed to run it.
 docs
+tests
+Dockerfile
+docker-compose.yml
+.dockerignore

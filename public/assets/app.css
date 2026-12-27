@@ -40,6 +40,8 @@ body{margin:0}
 /* Keeps focused controls and section targets clear of the sticky bar. */
 :root{--bar-space:88px}
 @media (min-width:720px){:root{--bar-space:140px}}
+/* The controls join the bar at 800px, and a long product name needs four lines beside them. */
+@media (min-width:800px) and (max-width:859px){:root{--bar-space:152px}}
 html{scroll-padding-block-start:var(--bar-space)}
 /* The bar lies in that space, so focusing one of its controls would scroll the page up. */
 html:has(.bar :focus){scroll-padding-block-start:0}
@@ -125,7 +127,8 @@ html:has(.bar :focus) .panel{scroll-margin-block-start:var(--bar-space)}
 .mark-sq{width:36px;height:36px;flex:none;display:block}
 .brand p{display:none}
 .bar .tools{display:none}
-.menu{display:grid;min-height:0;overflow-y:auto;gap:var(--s3);padding:12px 16px 16px;border-block-start:1px solid var(--line);background:var(--surface)}
+/* Lies over the page, so that nothing moves away under the finger when it closes. */
+.menu{position:absolute;inset-block-start:100%;inset-inline:0;max-height:calc(100vh - 100%);max-height:calc(100dvh - 100%);display:grid;overflow-y:auto;gap:var(--s3);padding:12px 16px 16px;border-block:1px solid var(--line);background:var(--surface)}
 .menu[hidden]{display:none}
 .menu .btn{width:100%}
 .menu nav a{display:flex;align-items:center;min-height:44px;color:var(--ink);text-decoration:none;font-weight:500;border-block-end:1px solid var(--line)}
@@ -268,6 +271,7 @@ dialog.dialog::backdrop{background:var(--scrim,rgba(18,25,28,.52))}
 .loading-t{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15px}
 .splash{min-height:100vh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;color:var(--muted)}
 .splash .mark-sq{width:56px;height:56px}
+.splash :is(h1,p){max-width:46ch;text-align:center}
 
 /* 12. Login ---------------------------------------------------------------------- */
 .login{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}

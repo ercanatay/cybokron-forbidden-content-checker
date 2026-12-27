@@ -4,6 +4,55 @@ All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.3.2] - 2026-12-28
+
+### Before you upgrade
+
+- Scans of other ports than 80 and 443 need `FCC_ALLOWED_PORTS`.
+- Webhooks need HTTPS and a public address. List receivers in your own network in `FCC_WEBHOOK_INTERNAL_HOSTS`.
+- Docker: the container listens on port 8080 instead of 80 and runs as `www-data` (33:33). On Linux `storage/` must belong to that user.
+- Back up the database and `.env`. MFA secrets are encrypted at the first start. Earlier versions cannot read them, and neither can the application after a change of `FCC_APP_SECRET`; turn MFA off and on again in that case.
+- The PHP extension `zlib` is required.
+- Restart the worker after the update.
+
+### Added
+
+- `docs/SECURITY.md`: threat model, recommended settings, verification of reports and webhooks, limits of a scan, accepted risks.
+- `php bin/verify-report.php` checks PDF reports. `php bin/keys.php` and `GET /reports/certificate` provide the certificate.
+- `FCC_ALLOWED_PORTS`, `FCC_WEBHOOK_SECRET`, `FCC_WEBHOOK_INTERNAL_HOSTS`.
+- Comparisons have the list `suppressed` and `was_suppressed` for new findings; trends have `match_count` and `suppressed_count`, the dashboard `total_suppressed`.
+- The interface says what a scan checks, and that excluded keywords do not filter findings.
+- `tests/docker-smoke.sh`, also in CI.
+- Without JavaScript the page explains why it is empty, in all 10 languages.
+
+### Changed
+
+- Analysts can cancel and tag only their own scans, and switch only their own schedules and suppression rules (`403`, `not_owner`). Reading stays shared. Unknown schedules get `404`.
+- PDF reports contain all findings as an attached JSON file. The HMAC line is gone.
+- Webhooks are repeated after temporary failures and do not follow redirects. `notifications` keeps the status, but not the answer of the receiver.
+- On phones the menu lies over the page instead of moving it down.
+
+### Security
+
+- PDF reports have a standard signature over the whole document that others can verify (FCC-SEC-25).
+- Records are changed by their creator and administrators only; tagging is audited (FCC-SEC-26).
+- Webhooks are signed and pass the SSRF guard (FCC-SEC-27).
+- The container runs without root and capabilities, with read-only code. The base image and the CI actions are pinned, and CI jobs get only the permissions they need (FCC-SEC-24).
+- MFA secrets are encrypted in the database.
+- Scans and sitemap discovery connect to allowed ports only.
+- IPv6 spellings of an IPv4 address (`[::ffff:8.8.8.8]`, `[64:ff9b::808:808]`) no longer get around the domain policy.
+
+### Fixed
+
+- Target names with letters like `ş` were refused or damaged on macOS.
+- Domain policy entries with an IPv6 address had no effect.
+- A finding hidden by a new suppression rule was reported as resolved (now `suppressed`).
+- The phone menu stayed open and covered the focused field after leaving it with the keyboard, and `Esc` did not close it from there. It also closes when the page is pressed.
+- Keyboard focus was lost after login and logout. It is on the heading of the main content or in the email field now.
+- Messages were inside two live regions, so screen readers could read them twice. Errors and warnings are announced at once, other messages politely, and each only once.
+- The product name had lost "Cybokron" in 8 languages. Translations also got back missing details (small batches, MFA code, baseline), clearer terms and shorter notes.
+- Sitemap entries with non-ASCII letters were dropped, and `ftp://` targets were turned into a site called `ftp`.
+
 ## [3.3.1] - 2026-12-27
 
 Security release. Read "Before you upgrade" first.

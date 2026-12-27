@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Infrastructure\Notification;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
+use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
 use PDO;
 
 final class NotificationService
@@ -12,7 +13,10 @@ final class NotificationService
     public function __construct(
         private readonly PDO $pdo,
         private readonly Logger $logger,
+        private readonly SafeHttpClient $webhookClient,
         private readonly string $defaultWebhookUrl,
+        private readonly string $webhookSecret,
+        private readonly int $maxRetries,
         private readonly bool $emailEnabled,
         private readonly string $emailFrom
     ) {
@@ -32,54 +36,64 @@ final class NotificationService
      */
     private function sendWebhook(int $scanJobId, array $payload): void
     {
-        $urls = [];
-
+        $secrets = [];
         if ($this->defaultWebhookUrl !== '') {
-            $urls[] = $this->defaultWebhookUrl;
+            $secrets[$this->defaultWebhookUrl] = $this->webhookSecret;
         }
-
-        $stmt = $this->pdo->query("SELECT url FROM webhooks WHERE is_active = 1");
-        $rows = $stmt->fetchAll();
-        foreach ($rows as $row) {
-            $url = trim((string) ($row['url'] ?? ''));
+        foreach ($this->pdo->query('SELECT url, secret FROM webhooks WHERE is_active = 1')->fetchAll() as $row) {
+            $url = trim((string) $row['url']);
             if ($url !== '') {
-                $urls[] = $url;
+                $secrets[$url] = (string) $row['secret'] !== '' ? (string) $row['secret'] : $this->webhookSecret;
             }
         }
 
-        $urls = array_values(array_unique($urls));
-        foreach ($urls as $url) {
-            $ch = curl_init();
-            curl_setopt_array($ch, [
-                CURLOPT_URL => $url,
-                CURLOPT_POST => true,
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_TIMEOUT => 8,
-                CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-                CURLOPT_POSTFIELDS => json_encode([
-                    'event' => 'scan.completed',
-                    'scanJobId' => $scanJobId,
-                    'payload' => $payload,
-                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            ]);
+        $body = (string) json_encode([
+            'event' => 'scan.completed',
+            'scanJobId' => $scanJobId,
+            'payload' => $payload,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-            $response = curl_exec($ch);
-            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $err = curl_error($ch);
-            curl_close($ch);
-
-            $ins = $this->pdo->prepare(
-                'INSERT INTO notifications (scan_job_id, channel, destination, status, response_payload, created_at)
-                 VALUES (:scan_job_id, :channel, :destination, :status, :response_payload, datetime(\'now\'))'
-            );
-            $ins->execute([
-                ':scan_job_id' => $scanJobId,
-                ':channel' => 'webhook',
-                ':destination' => $url,
-                ':status' => $httpCode >= 200 && $httpCode < 300 ? 'sent' : 'failed',
-                ':response_payload' => json_encode(['httpCode' => $httpCode, 'error' => $err, 'response' => $response], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            ]);
+        foreach ($secrets as $url => $secret) {
+            $this->deliver($scanJobId, (string) $url, $secret, $body);
         }
+    }
+
+    private function deliver(int $scanJobId, string $url, string $secret, string $body): void
+    {
+        // The same for every attempt, so that a receiver can recognize a repeated event.
+        $eventId = 'msg_' . bin2hex(random_bytes(16));
+
+        for ($attempt = 1; ; $attempt++) {
+            $response = $this->webhookClient->post($url, $body, [
+                'Content-Type: application/json',
+                ...WebhookSigner::headers($secret, $eventId, time(), $body),
+            ]);
+            if ($response['success'] || !$response['retry'] || $attempt > $this->maxRetries) {
+                break;
+            }
+            usleep(250000 * 2 ** $attempt);
+        }
+
+        if (!$response['success']) {
+            // Without the URL: the address of many services contains a password.
+            $this->logger->warning('A webhook could not be delivered.', ['scanJobId' => $scanJobId, 'eventId' => $eventId, 'error' => $response['error']]);
+        }
+
+        $this->pdo->prepare(
+            'INSERT INTO notifications (scan_job_id, channel, destination, status, response_payload, created_at)
+             VALUES (:scan_job_id, :channel, :destination, :status, :response_payload, datetime(\'now\'))'
+        )->execute([
+            ':scan_job_id' => $scanJobId,
+            ':channel' => 'webhook',
+            ':destination' => $url,
+            ':status' => $response['success'] ? 'sent' : 'failed',
+            ':response_payload' => json_encode([
+                'eventId' => $eventId,
+                'attempts' => $attempt,
+                'httpCode' => $response['status_code'],
+                'error' => $response['error'],
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
     }
 
     /**

@@ -34,6 +34,7 @@ final class WebHardeningTest extends TestCase
         $this->pdo = (new Database($this->env['FCC_DB_PATH']))->pdo();
 
         $this->testSecurityHeaders();
+        $this->testPageWithoutJavaScript();
         $this->testUnexpectedTypesAreRefused($session);
         $this->testMonitoring($session);
         $this->testUpdaterDetailsAreForAdministrators($session);
@@ -60,6 +61,22 @@ final class WebHardeningTest extends TestCase
         $hsts = $this->startServer($this->public . '/index.php', $this->public, ['FCC_HSTS_MAX_AGE' => '600'] + $this->env);
         $this->assertTrue(!isset($this->http($hsts, 'GET', '/')['headers']['strict-transport-security']), 'Only over HTTPS.');
         $this->assertSame('max-age=600', $this->http($hsts, 'GET', '/', null, ['X-Forwarded-Proto: https'])['headers']['strict-transport-security'] ?? '');
+    }
+
+    private function testPageWithoutJavaScript(): void
+    {
+        $seen = [];
+        foreach (glob(dirname(__DIR__) . '/locales/*.json') ?: [] as $file) {
+            $locale = basename($file, '.json');
+            $text = json_decode((string) file_get_contents($file), true)['app.no_script'];
+            $body = $this->http($this->base, 'GET', '/?lang=' . $locale)['body'];
+            $this->assertSame(1, preg_match('~<div class="app" id="app" lang="' . $locale . '" dir="(ltr|rtl)"><noscript>(.*?)</noscript></div>~s', $body, $match), $locale);
+            $this->assertSame($locale === 'ar-SA' ? 'rtl' : 'ltr', $match[1]);
+            $this->assertTrue(str_contains($text, 'JavaScript') && str_contains($match[2], '<p>' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p>'), $locale . ': ' . $match[2]);
+            $this->assertSame(0, preg_match('/<script|<style|\sstyle=|\son\w+=/', $match[2]), 'The policy forbids inline code.');
+            $seen[] = $text;
+        }
+        $this->assertSame(10, count(array_unique($seen)), 'Every language has its own text.');
     }
 
     /** @param array<int, string> $session */

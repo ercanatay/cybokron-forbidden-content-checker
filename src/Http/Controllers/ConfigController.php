@@ -165,12 +165,19 @@ final class ConfigController extends ApiController
 
         $id = (int) ($params['id'] ?? 0);
         $active = (bool) ($request->json()['active'] ?? true);
-        $stmt = $this->app->pdo()->prepare('UPDATE suppression_rules SET is_active = :active WHERE id = :id');
-        $stmt->execute([':active' => (int) $active, ':id' => $id]);
-        if ($stmt->rowCount() === 0) {
+        $owner = $this->app->pdo()->prepare('SELECT created_by FROM suppression_rules WHERE id = :id');
+        $owner->execute([':id' => $id]);
+        $ownerId = $owner->fetchAll(\PDO::FETCH_COLUMN)[0] ?? null;
+        if ($ownerId === null) {
             Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
             return;
         }
+        if (!$this->requireOwner($user, (int) $ownerId, $locale)) {
+            return;
+        }
+
+        $this->app->pdo()->prepare('UPDATE suppression_rules SET is_active = :active WHERE id = :id')
+            ->execute([':active' => (int) $active, ':id' => $id]);
         $this->audit($user, 'suppression_rule.toggled', ['id' => $id, 'active' => $active]);
 
         Response::envelopeSuccess(['id' => $id, 'active' => $active]);

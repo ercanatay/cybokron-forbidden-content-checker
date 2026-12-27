@@ -92,6 +92,29 @@ abstract class ApiController
         return $user;
     }
 
+    /**
+     * Records are visible to the whole team, but only their creator and administrators change them.
+     *
+     * @param array<string, mixed> $user
+     */
+    protected function requireOwner(array $user, int $ownerId, string $locale): bool
+    {
+        if ((int) $user['id'] === $ownerId || Utils::hasAnyRole((array) $user['roles'], ['admin'])) {
+            return true;
+        }
+
+        Response::envelopeError(
+            'forbidden',
+            $this->app->translator()->t('error.forbidden', $locale),
+            $locale,
+            Utils::traceId(),
+            ['reason' => 'not_owner'],
+            403
+        );
+
+        return false;
+    }
+
     protected function requireCsrf(Request $request, string $locale): bool
     {
         $traceId = Utils::traceId();

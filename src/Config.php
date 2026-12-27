@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker;
 
+use ForbiddenChecker\Infrastructure\Notification\WebhookSigner;
+use ForbiddenChecker\Support\ConfigurationException;
 use ForbiddenChecker\Support\EnvLoader;
+use ForbiddenChecker\Support\HostName;
 use ForbiddenChecker\Support\StoragePermissions;
 
 final class Config
@@ -63,6 +66,8 @@ final class Config
             'db_path' => $dbPath,
             'log_file' => $logFile,
             'report_dir' => $reportDir,
+            // Next to the data it belongs to, like the sessions.
+            'report_key_file' => dirname($dbPath) . '/keys/report-signing.pem',
             'max_concurrency' => self::int('FCC_MAX_CONCURRENCY', 5, 1),
             'request_timeout' => self::int('FCC_REQUEST_TIMEOUT', 15, 1),
             'max_pages' => self::int('FCC_MAX_PAGES', 3, 1),
@@ -76,6 +81,7 @@ final class Config
             'max_checks_per_sync_scan' => self::int('FCC_MAX_CHECKS_PER_SYNC_SCAN', 50, 1),
             'max_queued_scans_per_user' => self::int('FCC_MAX_QUEUED_SCANS_PER_USER', 100, 1),
             'max_sitemap_requests' => self::int('FCC_MAX_SITEMAP_REQUESTS', 50, 1),
+            'allowed_ports' => self::ports('FCC_ALLOWED_PORTS', '80,443'),
             'allow_private_network' => self::bool('FCC_ALLOW_PRIVATE_NETWORK', false),
             'session_name' => self::string('FCC_SESSION_NAME', 'fcc_session'),
             'session_idle_sec' => self::int('FCC_SESSION_IDLE_SEC', 7200, 60),
@@ -84,6 +90,8 @@ final class Config
             'api_token_max_days' => self::int('FCC_API_TOKEN_MAX_DAYS', 365, 1),
             'audit_retention_days' => self::int('FCC_AUDIT_RETENTION_DAYS', 365, 1),
             'hsts_max_age' => self::int('FCC_HSTS_MAX_AGE', 0, 0),
+            'webhook_secret' => self::webhookSecret('FCC_WEBHOOK_SECRET'),
+            'webhook_internal_hosts' => self::hosts('FCC_WEBHOOK_INTERNAL_HOSTS'),
             'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),
             'email_from' => self::string('FCC_EMAIL_FROM', 'noreply@example.com'),
             'email_enabled' => self::bool('FCC_EMAIL_ENABLED', false),
@@ -120,6 +128,53 @@ final class Config
     private static function int(string $key, int $default, int $min): int
     {
         return max($min, (int) self::string($key, (string) $default));
+    }
+
+    private static function webhookSecret(string $key): string
+    {
+        $secret = self::string($key, '');
+        if ($secret !== '' && !WebhookSigner::isUsableSecret($secret)) {
+            throw new ConfigurationException($key . ' must have at least 16 characters, or "whsec_" and Base64.');
+        }
+
+        return $secret;
+    }
+
+    /**
+     * @return array<int, string> Canonical host names
+     */
+    private static function hosts(string $key): array
+    {
+        $hosts = [];
+        foreach (preg_split('/[\s,]+/', self::string($key, ''), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $entry) {
+            $host = HostName::canonical($entry);
+            if ($host === null) {
+                throw new ConfigurationException($key . ' must be a list of host names or addresses without port.');
+            }
+            $hosts[] = $host;
+        }
+
+        return $hosts;
+    }
+
+    /**
+     * @return array<int, int>|null null: every port ("*")
+     */
+    private static function ports(string $key, string $default): ?array
+    {
+        $value = trim(self::string($key, $default));
+        if ($value === '*') {
+            return null;
+        }
+
+        $ports = preg_split('/[\s,]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach ($ports as $port) {
+            if (preg_match('/^\d{1,5}$/D', $port) !== 1 || (int) $port < 1 || (int) $port > 65535) {
+                throw new ConfigurationException($key . ' must be a list of port numbers like 80,443, or * for every port.');
+            }
+        }
+
+        return array_map('intval', $ports);
     }
 
     /**

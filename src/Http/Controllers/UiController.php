@@ -9,6 +9,12 @@ use ForbiddenChecker\Http\Response;
 
 final class UiController extends ApiController
 {
+    /**
+     * Where app.js shows its messages. Screen readers announce what is added to a region that already
+     * exists, and once per region around it, so the two are empty, side by side and not nested.
+     */
+    public const NOTICE_HOST = '<div class="toasts" id="noticeHost"><div id="noticeStatus" role="status"></div><div id="noticeAlert" role="alert"></div></div>';
+
     public static function contentSecurityPolicy(string $nonce): string
     {
         return "default-src 'none'; script-src 'self' 'nonce-$nonce'; style-src 'self'; font-src 'self'; img-src 'self' data:;"
@@ -46,6 +52,11 @@ final class UiController extends ApiController
             . '<path fill="#fff" d="M7 8h16v4H7zM7 16h5v4H7zM7 24h20v4H7z"/><path fill="#FFE27A" d="M14 13.5h15v9H14z"/></svg>'
         );
 
+        // app.js draws everything. Without JavaScript only this is shown.
+        $text = static fn (string $key): string => htmlspecialchars($messages[$key], ENT_QUOTES, 'UTF-8');
+        $noScript = '<noscript><main class="splash"><img class="mark-sq" src="' . $icon . '" alt="">'
+            . '<h1>' . $text('app.title') . '</h1><p>' . $text('app.no_script') . '</p></main></noscript>';
+
         $html = '<!doctype html>
 <html ' . $langDir . '>
 <head>
@@ -57,9 +68,9 @@ final class UiController extends ApiController
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-  <div class="app" id="app" ' . $langDir . '></div>
+  <div class="app" id="app" ' . $langDir . '>' . $noScript . '</div>
   <div class="app overlay" id="overlayHost" ' . $langDir . '>
-    <div class="toasts" id="noticeHost" role="status" aria-live="polite"></div>
+    ' . self::NOTICE_HOST . '
   </div>
   <script nonce="' . $nonce . '">window.__FCC_STATE__ = ' . json_encode($initialState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>
   <script src="/assets/app.js" defer></script>

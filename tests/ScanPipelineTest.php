@@ -27,6 +27,7 @@ final class ScanPipelineTest extends TestCase
         $this->site = $this->startServer($router, $this->tmpDir());
         $this->app = $this->createApp(true);
 
+        $this->testMfaSecretsAreEncryptedAtStart();
         $this->testKeywordMatching();
         $this->testOptionsAndProfiles();
         $this->testPageTargets();
@@ -34,6 +35,7 @@ final class ScanPipelineTest extends TestCase
         $this->testInvalidRegexIsRejected();
         $this->testRegexLimitIsNoCleanResult();
         $this->testSuppressedMatchesAreKept();
+        $this->testSuppressedIsNotResolved();
         $this->testCancellationAndRecovery();
         $this->testOversizedAnswerEndsTheJob();
         $this->testJobIsGivenUpAfterRepeatedInterruptions();
@@ -46,6 +48,15 @@ final class ScanPipelineTest extends TestCase
         $this->testScanLimits();
         $this->testWebhook();
         $this->testPrivateNetworkIsBlocked();
+        $this->testOnlyAllowedPortsAreRequested();
+    }
+
+    private function testMfaSecretsAreEncryptedAtStart(): void
+    {
+        $this->app->pdo()->exec("UPDATE users SET mfa_secret = 'JBSWY3DPEHPK3PXP' WHERE id = 1");
+        new App($this->app->config());
+        $this->assertTrue(str_starts_with((string) $this->app->pdo()->query('SELECT mfa_secret FROM users WHERE id = 1')->fetchAll(\PDO::FETCH_COLUMN)[0], 'enc:v1:'));
+        $this->app->pdo()->exec('UPDATE users SET mfa_secret = NULL');
     }
 
     private function testKeywordMatching(): void
@@ -138,6 +149,41 @@ final class ScanPipelineTest extends TestCase
         }
     }
 
+    private function testSuppressedIsNotResolved(): void
+    {
+        $scans = $this->app->scan();
+        $pdo = $this->app->pdo();
+        $diff = static function (array $scan, array $baseline) use ($scans): array {
+            $diff = $scans->diffAgainstBaseline((int) $scan['id'], (int) $baseline['id']);
+            return [
+                'new' => array_column($diff['new'], 'was_suppressed', 'title'),
+                'resolved' => array_column($diff['resolved'], 'title'),
+                'suppressed' => array_column($diff['suppressed'], 'title'),
+                'unchanged' => $diff['unchanged_count'],
+            ];
+        };
+
+        $all = $this->scan(['keywords' => ['item', 'bahis']]);
+        $pdo->exec("INSERT INTO suppression_rules (id, name, pattern, is_active, created_by, created_at) VALUES (1, 'item 1', 'item 1\$', 1, 1, '')");
+        $hidden = $this->scan(['keywords' => ['item', 'bahis']]);
+        $this->assertSame(['new' => [], 'resolved' => [], 'suppressed' => ['Item 1'], 'unchanged' => 5], $diff($hidden, $all), 'A hidden finding is still on the site.');
+        $this->assertSame(['new' => ['Item 1' => true], 'resolved' => [], 'suppressed' => [], 'unchanged' => 5], $diff($all, $hidden), 'Without the rule it is reported again.');
+        $this->assertSame(['new' => [], 'resolved' => [], 'suppressed' => [], 'unchanged' => 5], $diff($hidden, $hidden));
+
+        // Really gone or really new, with the rule in place.
+        $less = $this->scan(['keywords' => ['item']]);
+        $this->assertSame(['new' => [], 'resolved' => ['BAHİS Siteleri'], 'suppressed' => ['Item 1'], 'unchanged' => 4], $diff($less, $all));
+        $this->assertSame(['new' => ['BAHİS Siteleri' => false], 'resolved' => [], 'suppressed' => [], 'unchanged' => 4], $diff($hidden, $less));
+
+        $trend = $scans->trend('day');
+        $sums = $pdo->query('SELECT SUM(match_count), SUM(suppressed_count) FROM scan_jobs')->fetchAll(\PDO::FETCH_NUM)[0];
+        $this->assertSame(array_map('intval', $sums), [(int) array_sum(array_column($trend, 'match_count')), (int) array_sum(array_column($trend, 'suppressed_count'))]);
+        $this->assertTrue((int) $sums[1] >= 3);
+        $dashboard = $this->app->dashboard()->getSummary();
+        $this->assertSame([(int) $sums[1], (int) $sums[1]], [$dashboard['overview']['total_suppressed'], (int) array_sum(array_column($dashboard['daily_activity'], 'total_suppressed'))]);
+        $pdo->exec('DELETE FROM suppression_rules');
+    }
+
     private function testCancellationAndRecovery(): void
     {
         $scans = $this->app->scan();
@@ -181,7 +227,7 @@ final class ScanPipelineTest extends TestCase
                 [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
                 $pipes,
                 null,
-                ['FCC_DB_PATH' => $this->tmpDir() . '/pipeline-open/storage/checker.sqlite', 'FCC_LOG_FILE' => $this->tmpDir() . '/bomb.log', 'FCC_ALLOW_PRIVATE_NETWORK' => '1', 'FCC_MAX_RETRIES' => '0'] + getenv()
+                ['FCC_DB_PATH' => $this->tmpDir() . '/pipeline-open/storage/checker.sqlite', 'FCC_LOG_FILE' => $this->tmpDir() . '/bomb.log', 'FCC_ALLOW_PRIVATE_NETWORK' => '1', 'FCC_ALLOWED_PORTS' => '*', 'FCC_MAX_RETRIES' => '0'] + getenv()
             );
             $this->assertSame(0, proc_close($process), 'The worker must survive.');
             $this->assertTrue(in_array($scans->getScanJob($id)['status'], ['completed', 'failed', 'partial'], true), 'The job must end.');
@@ -290,6 +336,12 @@ final class ScanPipelineTest extends TestCase
         }
         unlink($this->tmpDir() . '/elsewhere');
 
+        $pdo->exec("INSERT INTO domain_policies (list_type, domain, created_by, created_at) VALUES ('deny', '127.0.0.1', 1, '')");
+        $scan = $this->scan(['targets' => [str_replace('127.0.0.1', '[::ffff:127.0.0.1]', $this->site)], 'keywords' => ['item']]);
+        $this->assertSame(['cancelled', false], [$scan['status'], is_file($this->tmpDir() . '/hosts')], 'An IPv6 spelling must not get around the list.');
+        $pdo->exec('DELETE FROM domain_policies');
+        $this->assertSame('completed', $this->scan(['keywords' => ['item']])['status']);
+
         $policy = static function (array $rows) use ($pdo): DomainPolicy {
             $pdo->exec('DELETE FROM domain_policies');
             foreach ($rows as [$type, $domain]) {
@@ -302,6 +354,15 @@ final class ScanPipelineTest extends TestCase
             $this->assertSame(false, $deny->isAllowed($host), $host);
         }
         $this->assertTrue($deny->isAllowed('notxn--mller-kva.example'));
+        // Another spelling of a denied address is the same address, and IPv6 entries work as stored.
+        $deny = $policy([['deny', '8.8.8.8'], ['deny', '2001:db8::1'], ['deny', '::ffff:9.9.9.9']]);
+        foreach (['[::ffff:8.8.8.8]', '::ffff:808:808', '[64:ff9b::808:808]', '[2001:DB8:0::1]', '2001:db8::1', '9.9.9.9'] as $host) {
+            $this->assertSame(false, $deny->isAllowed($host), $host);
+        }
+        $this->assertTrue($deny->isAllowed('2001:db8::2') && $deny->isAllowed('[::ffff:1.1.1.1]'));
+        $allow = $policy([['allow', 'https://[::ffff:8.8.8.8]/'], ['allow', '2001:db8::1']]);
+        $this->assertSame([true, true, true, false], array_map($allow->isAllowed(...), ['8.8.8.8', '[::ffff:808:808]', '[2001:db8::1]', '2001:db8::2']));
+        $this->assertSame('8.8.8.8', DomainPolicy::hostOf('[::ffff:8.8.8.8]'), 'New entries are stored as IPv4.');
         $allow = $policy([['allow', 'example.com'], ['allow', '*.broken']]);
         $this->assertSame([true, true, false, false], array_map($allow->isAllowed(...), ['example.com', 'www.example.com', 'evil.example.com', 'example.org']));
         $this->assertSame(false, $policy([['allow', '*.broken']])->isAllowed('example.com'), 'A broken entry must not open the list.');
@@ -387,6 +448,40 @@ final class ScanPipelineTest extends TestCase
         $this->assertSame(0, count($app->sitemapDiscovery()->discover($this->site)['urls']));
     }
 
+    private function testOnlyAllowedPortsAreRequested(): void
+    {
+        $port = (int) parse_url($this->site, PHP_URL_PORT);
+        $elsewhere = $this->startServer($this->tmpDir() . '/site.php', $this->tmpDir());
+        $app = $this->createApp(true, 'ports', ['allowed_ports' => [$port]]);
+        $scan = static function (string $target) use ($app): array {
+            $job = $app->scan()->createScanJob(1, ['targets' => [$target], 'keywords' => ['item'], 'sync' => true]);
+            $job = $app->scan()->processScanJob((int) $job['id']);
+            return [$job['status'], (string) $app->scan()->getScanResults((int) $job['id'])[0]['error_message']];
+        };
+        $visited = function () use ($elsewhere): bool {
+            $hosts = is_file($this->tmpDir() . '/hosts') ? (string) file_get_contents($this->tmpDir() . '/hosts') : '';
+            @unlink($this->tmpDir() . '/hosts');
+            return str_contains($hosts, substr($elsewhere, 7));
+        };
+        $visited();
+
+        $this->assertSame('completed', $scan($this->site)[0]);
+        [$status, $error] = $scan($elsewhere);
+        $this->assertTrue($status === 'failed' && str_contains($error, 'SSRF_BLOCK: Port ' . parse_url($elsewhere, PHP_URL_PORT) . ' is not allowed'), $error);
+        $this->assertSame([], $app->sitemapDiscovery()->discover($elsewhere)['urls']);
+
+        // Neither a redirect nor a sitemap index opens another port.
+        file_put_contents($this->tmpDir() . '/elsewhere', $elsewhere);
+        $this->assertTrue(str_contains($scan($this->site . '/elsewhere')[1], 'SSRF_BLOCK_REDIRECT: Port '));
+        $app->sitemapDiscovery()->discover($this->site);
+        unlink($this->tmpDir() . '/elsewhere');
+        $this->assertSame(false, $visited(), 'Nothing may be sent to another port.');
+
+        // An installation without the setting uses the web ports only.
+        $this->assertTrue(str_contains($this->createApp(true, 'default-ports', [])->sitemapDiscovery()->discover($this->site)['errors'][0] ?? '', 'Failed to fetch'));
+        $this->assertSame(false, is_file($this->tmpDir() . '/hosts'));
+    }
+
     /**
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
@@ -403,12 +498,13 @@ final class ScanPipelineTest extends TestCase
         $this->app->pdo()->exec('DELETE FROM domain_circuit');
     }
 
-    private function createApp(bool $allowPrivateNetwork): App
+    /** @param array<string, mixed> $config The fixture site has a random port, so every port is open by default */
+    private function createApp(bool $allowPrivateNetwork, ?string $name = null, array $config = ['allowed_ports' => null]): App
     {
-        $root = $this->tmpDir() . '/pipeline-' . ($allowPrivateNetwork ? 'open' : 'closed');
+        $root = $this->tmpDir() . '/pipeline-' . ($name ?? ($allowPrivateNetwork ? 'open' : 'closed'));
         mkdir($root);
 
-        return new App(array_replace(Config::load($root), ['allow_private_network' => $allowPrivateNetwork, 'max_retries' => 0]));
+        return new App(array_replace(Config::load($root), ['allow_private_network' => $allowPrivateNetwork, 'max_retries' => 0], $config));
     }
 
     private function assertThrows(callable $callback, ?string $message = null): void

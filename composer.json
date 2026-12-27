@@ -9,7 +9,8 @@
     "ext-dom": "*",
     "ext-mbstring": "*",
     "ext-openssl": "*",
-    "ext-pdo_sqlite": "*"
+    "ext-pdo_sqlite": "*",
+    "ext-zlib": "*"
   },
   "suggest": {
     "ext-intl": "Needed to scan internationalized domain names",

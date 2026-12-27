@@ -10,6 +10,7 @@ use ForbiddenChecker\Domain\Auth\TotpService;
 use ForbiddenChecker\Infrastructure\Db\Database;
 use ForbiddenChecker\Infrastructure\Db\Migrator;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
+use ForbiddenChecker\Support\ConfigurationException;
 
 final class ConfigTest extends TestCase
 {
@@ -20,6 +21,7 @@ final class ConfigTest extends TestCase
             $this->testDotEnvIsLoaded();
             $this->testAdminSeedUsesDotEnv();
             $this->testExampleKeysAreRead();
+            $this->testAllowedPorts();
         } finally {
             $this->clearEnv();
             foreach ($env as $name => $value) {
@@ -91,6 +93,22 @@ final class ConfigTest extends TestCase
         $this->assertTrue(count($matches[1]) > 0);
         foreach ($matches[1] as $key) {
             $this->assertTrue(str_contains($source, "'" . $key . "'"), 'Documented but unused setting: ' . $key);
+        }
+    }
+
+    private function testAllowedPorts(): void
+    {
+        foreach (['' => [80, 443], '80, 8443' => [80, 8443], '*' => null] as $value => $expected) {
+            $this->assertSame($expected, Config::load($this->projectRoot('FCC_ALLOWED_PORTS=' . $value))['allowed_ports'], 'Ports: ' . $value);
+        }
+        foreach (['80;443', '0', '65536', '8000-8999', '-1'] as $value) {
+            try {
+                Config::load($this->projectRoot('FCC_ALLOWED_PORTS=' . $value));
+                $error = '';
+            } catch (ConfigurationException $e) {
+                $error = $e->getMessage();
+            }
+            $this->assertTrue(str_starts_with($error, 'FCC_ALLOWED_PORTS'), 'A mistake must be named, not ignored: ' . $value);
         }
     }
 

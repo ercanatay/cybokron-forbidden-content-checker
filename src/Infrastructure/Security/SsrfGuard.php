@@ -6,6 +6,7 @@ namespace ForbiddenChecker\Infrastructure\Security;
 
 use Closure;
 use ForbiddenChecker\Support\HostName;
+use ForbiddenChecker\Support\Url;
 
 final class SsrfGuard
 {
@@ -16,10 +17,16 @@ final class SsrfGuard
 
     /**
      * @param Closure(string): array<int, string>|null $resolver Replaces DNS in tests
+     * @param array<int, int>|null $allowedPorts null: every port
+     * @param array<int, string> $internalHosts Canonical hosts that may have a private address
+     * @param bool $requireHttps Plain HTTP only where private addresses are allowed
      */
     public function __construct(
         private readonly bool $allowPrivateNetwork = false,
-        private readonly ?Closure $resolver = null
+        private readonly ?Closure $resolver = null,
+        private readonly ?array $allowedPorts = null,
+        private readonly array $internalHosts = [],
+        private readonly bool $requireHttps = false
     ) {
     }
 
@@ -31,21 +38,23 @@ final class SsrfGuard
      */
     public function validateAndResolve(string $url): array
     {
-        // Not parse_url(): it replaces bytes of some UTF-8 letters with "_".
-        if (preg_match('~^(https?)://([^/?#]*)([^?#]*)(\?[^#]*)?~i', $url, $parts) !== 1) {
+        if (preg_match('~^https?://~i', $url) !== 1) {
             throw new \RuntimeException('Only HTTP(S) URLs are allowed.');
         }
-        $scheme = strtolower($parts[1]);
-        $authority = substr($parts[2], (int) strrpos('@' . $parts[2], '@')); // without user:password@
-        $port = $scheme === 'https' ? 443 : 80;
-        if (preg_match('/^(.*):(\d{0,5})$/sD', $authority, $match) === 1) {
-            [, $authority] = $match;
-            $port = (int) ($match[2] === '' ? $port : $match[2]);
+        $parts = Url::split($url);
+        $host = $parts === null ? null : HostName::canonical($parts['host']);
+        if ($host === null) {
+            throw new \RuntimeException('Invalid URL host.');
+        }
+        $mayBePrivate = $this->allowPrivateNetwork || in_array($host, $this->internalHosts, true);
+        if ($this->requireHttps && !$mayBePrivate && $parts['scheme'] !== 'https') {
+            throw new \RuntimeException('Only HTTPS URLs are allowed.');
         }
 
-        $host = HostName::canonical($authority);
-        if ($host === null || $port < 1 || $port > 65535) {
-            throw new \RuntimeException('Invalid URL host.');
+        // Before the name is looked up, so a refused address causes no traffic at all.
+        $port = $parts['port'] ?? Url::defaultPort($parts['scheme']);
+        if ($this->allowedPorts !== null && !in_array($port, $this->allowedPorts, true)) {
+            throw new \RuntimeException('Port ' . $port . ' is not allowed (FCC_ALLOWED_PORTS).');
         }
 
         $addresses = $this->addresses($host);
@@ -54,7 +63,7 @@ final class SsrfGuard
         }
 
         // Every record counts, not only the one that is used: a mixed answer is not a public site.
-        if (!$this->allowPrivateNetwork) {
+        if (!$mayBePrivate) {
             foreach ($addresses as $address) {
                 if (!self::isPublicIp($address)) {
                     throw new \RuntimeException('Resolved IP is private or reserved.');
@@ -62,9 +71,9 @@ final class SsrfGuard
             }
         }
 
-        $target = $scheme . '://' . (str_contains($host, ':') ? '[' . $host . ']' : $host)
-            . ($port === ($scheme === 'https' ? 443 : 80) ? '' : ':' . $port)
-            . $this->encode(($parts[3] === '' ? '/' : $parts[3]) . ($parts[4] ?? ''));
+        $target = $parts['scheme'] . '://' . (str_contains($host, ':') ? '[' . $host . ']' : $host)
+            . ($parts['port'] === null ? '' : ':' . $port)
+            . $this->encode(($parts['path'] === '' ? '/' : $parts['path']) . $parts['query']);
 
         return ['url' => $target, 'host' => $host, 'port' => $port, 'ip' => $addresses[0]];
     }
@@ -77,11 +86,10 @@ final class SsrfGuard
         }
 
         if (strlen($packed) === 16) {
-            // IPv4 inside IPv6 (mapped addresses, NAT64) is as public as the IPv4 address.
-            foreach (["\0\0\0\0\0\0\0\0\0\0\xFF\xFF", "\x00\x64\xFF\x9B\0\0\0\0\0\0\0\0"] as $prefix) {
-                if (str_starts_with($packed, $prefix)) {
-                    return self::isPublicIp((string) inet_ntop(substr($packed, 12)));
-                }
+            // IPv4 inside IPv6 is as public as the IPv4 address.
+            $embedded = HostName::embeddedIpv4($ip);
+            if ($embedded !== null) {
+                return self::isPublicIp($embedded);
             }
 
             // Global unicast is 2000::/3; the flag below removes the special ranges in it.

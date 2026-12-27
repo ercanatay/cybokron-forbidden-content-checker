@@ -8,8 +8,9 @@ final class HostName
 {
     /**
      * The one spelling of a host that checks, policies and connections agree on: lower-case ASCII
-     * without trailing dot, IPv4 in dotted decimal, IPv6 without brackets. cURL rewrites other
-     * spellings ("¹" to "1", "%2e" to ".") after a check, which must therefore never see them.
+     * without trailing dot, IPv4 in dotted decimal, IPv6 without brackets. An IPv6 spelling of an IPv4
+     * address (mapped, NAT64) leads to the same server and becomes the IPv4 address. cURL rewrites
+     * other spellings ("¹" to "1", "%2e" to ".") after a check, which must therefore never see them.
      *
      * @return string|null null when the host has no safe spelling
      */
@@ -19,7 +20,7 @@ final class HostName
             $address = substr($host, 1, -1);
 
             return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
-                ? (string) inet_ntop((string) inet_pton($address))
+                ? self::embeddedIpv4($address) ?? (string) inet_ntop((string) inet_pton($address))
                 : null;
         }
 
@@ -43,6 +44,19 @@ final class HostName
         }
 
         return $host;
+    }
+
+    /** IPv4 address inside a mapped (::ffff:0:0/96) or NAT64 (64:ff9b::/96) IPv6 address. */
+    public static function embeddedIpv4(string $ipv6): ?string
+    {
+        $packed = (string) @inet_pton($ipv6);
+        foreach (["\0\0\0\0\0\0\0\0\0\0\xFF\xFF", "\x00\x64\xFF\x9B\0\0\0\0\0\0\0\0"] as $prefix) {
+            if (strlen($packed) === 16 && str_starts_with($packed, $prefix)) {
+                return (string) inet_ntop(substr($packed, 12));
+            }
+        }
+
+        return null;
     }
 
     /**

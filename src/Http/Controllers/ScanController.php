@@ -156,6 +156,10 @@ final class ScanController extends ApiController
             return;
         }
 
+        if (!$this->requireOwner($user, (int) $scan['created_by'], $locale)) {
+            return;
+        }
+
         if (!$this->app->queue()->markCancelled($scanId)) {
             Response::envelopeError(
                 'scan_not_cancellable',

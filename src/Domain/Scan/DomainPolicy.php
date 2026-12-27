@@ -23,9 +23,13 @@ final class DomainPolicy
     {
     }
 
-    /** Host of an entry as typed by an administrator: "example.com" or "https://example.com/". */
+    /** Host of an entry as typed by an administrator ("example.com", "https://example.com/") or as stored. */
     public static function hostOf(string $entry): ?string
     {
+        if (filter_var(trim($entry), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            return self::canonical(trim($entry));
+        }
+
         return preg_match('~^(?:https?://)?(\[[^\]]+\]|[^/?#@:\[\]]+)(?::\d+)?/?$~iD', trim($entry), $match) === 1
             ? HostName::canonical($match[1])
             : null;
@@ -42,7 +46,7 @@ final class DomainPolicy
             return true;
         }
 
-        $host = HostName::canonical($host);
+        $host = self::canonical($host);
         if ($host === null) {
             return false;
         }
@@ -61,8 +65,8 @@ final class DomainPolicy
      */
     public static function isSameSite(string $host, string $site, bool $subdomains = false): bool
     {
-        $host = HostName::canonical($host);
-        $site = HostName::canonical($site);
+        $host = self::canonical($host);
+        $site = self::canonical($site);
         if ($host === null || $site === null) {
             return false;
         }
@@ -97,6 +101,12 @@ final class DomainPolicy
         }
 
         return $this->lists;
+    }
+
+    /** Also for hosts that are canonical already, where IPv6 addresses have no brackets. */
+    private static function canonical(string $host): ?string
+    {
+        return HostName::canonical(filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? '[' . $host . ']' : $host);
     }
 
     private static function withoutWww(string $host): string
