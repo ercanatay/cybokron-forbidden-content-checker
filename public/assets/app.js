@@ -1349,241 +1349,277 @@
     );
   };
 
-  // ── Dashboard Panel ──────────────────────────────────────────
-  const dashboardPanel = () => {
-    const card = create("section", "card");
-    card.appendChild(create("h2", "title", t("dashboard.title", "Dashboard")));
+  // ── Dashboard ───────────────────────────────────────────────
+  const dashboardFeed = createFeed({
+    hostId: "dashboardHost",
+    className: "stack",
+    path: "/dashboard",
+    loadingRows: 4,
+    loadingText: msg("dashboard.loading", "Loading dashboard..."),
+    errorTitle: msg("error.dashboard_load", "Could not load the dashboard"),
+    draw: (data) => {
+      const overview = data.overview || {};
+      const stats = statList([
+        [t("dashboard.total_scans", "Total Scans"), formatNumber(overview.total_scans)],
+        [t("dashboard.total_targets", "Total Targets"), formatNumber(overview.total_targets)],
+        [t("dashboard.total_matches", "Total Matches"), formatNumber(overview.total_matches)],
+        [t("dashboard.active_schedules", "Active Schedules"), formatNumber(overview.active_schedules)],
+        [t("dashboard.total_tags", "Tags"), formatNumber(overview.total_tags)],
+      ]);
 
-    const host = create("div");
-    host.id = "dashboardHost";
-    host.textContent = t("dashboard.loading", "Loading dashboard...");
-    card.appendChild(host);
-
-    (async () => {
-      try {
-        const res = await api("GET", "/dashboard");
-        clear(host);
-
-        const overview = res.data.overview || {};
-        const statsGrid = create("div", "stats");
-        [
-          [t("dashboard.total_scans", "Total Scans"), String(overview.total_scans || 0)],
-          [t("dashboard.total_targets", "Total Targets"), String(overview.total_targets || 0)],
-          [t("dashboard.total_matches", "Total Matches"), String(overview.total_matches || 0)],
-          [t("dashboard.active_schedules", "Active Schedules"), String(overview.active_schedules || 0)],
-          [t("dashboard.total_tags", "Tags"), String(overview.total_tags || 0)],
-        ].forEach(([label, value]) => {
-          const stat = create("div", "stat");
-          stat.appendChild(create("div", "label", label));
-          stat.appendChild(create("div", "value", value));
-          statsGrid.appendChild(stat);
-        });
-        host.appendChild(statsGrid);
-
-        const topKw = res.data.top_keywords || [];
-        if (topKw.length > 0) {
-          host.appendChild(create("h3", "title", t("dashboard.top_keywords", "Top Keywords")));
-          const kwList = create("div", "shell");
-          topKw.forEach((kw) => {
-            kwList.appendChild(create("div", "mono", `${kw.keyword}: ${kw.match_count} ${t("dashboard.matches", "matches")}`));
-          });
-          host.appendChild(kwList);
-        }
-      } catch (error) {
-        host.textContent = error.message || String(error);
+      const keywords = data.top_keywords || [];
+      if (!keywords.length) {
+        return stats;
       }
-    })();
 
-    return card;
+      const most = Math.max(...keywords.map((entry) => Number(entry.match_count)), 1);
+      return [stats, add(
+        create("div", "stack"),
+        create("h3", "", t("dashboard.top_keywords", "Top Keywords")),
+        add(create("ol", "kw"), keywords.map((entry) => {
+          const bar = create("span", "b", undefined, { "aria-hidden": "true" });
+          bar.style.setProperty("--v", `${Math.round((Number(entry.match_count) / most) * 100)}%`);
+          return add(
+            create("li"),
+            create("bdi", "k", String(entry.keyword)),
+            create("span", "n", `${formatNumber(entry.match_count)} ${t("dashboard.matches", "matches")}`),
+            bar
+          );
+        }))
+      )];
+    },
+  });
+
+  const dashboardPanel = () =>
+    panel("dashboard", t("dashboard.title", "Dashboard"), {}, dashboardFeed.host());
+
+  // ── Tags ────────────────────────────────────────────────────
+  const DEFAULT_TAG_COLOR = "#6b7280";
+
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5]
+      .map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  /** White or black, whichever is easier to read on the color. */
+  const inkOn = (hex) => (contrast(luminance(hex), 1) >= contrast(luminance(hex), 0) ? "#FFFFFF" : "#000000");
+
+  const tagsFeed = createFeed({
+    hostId: "tagsHost",
+    path: "/tags",
+    loadingRows: 3,
+    loadingText: msg("tags.loading", "Loading tags..."),
+    errorTitle: msg("error.tags_load", "Could not load tags"),
+    draw: (data) => {
+      const tags = data.items || [];
+      if (!tags.length) {
+        return empty(t("tags.empty", "No tags yet."));
+      }
+      return add(create("ul", "tags"), tags.map((tag) => {
+        const color = /^#[0-9a-f]{6}$/i.test(tag.color || "") ? tag.color : DEFAULT_TAG_COLOR;
+        const chip = create("bdi", "chip", tag.name);
+        chip.style.setProperty("--c", color);
+        chip.style.setProperty("--ct", inkOn(color));
+        const count = t("tags.scan_count", "{count} scans", { count: formatNumber(tag.scan_count) });
+        return add(create("li"), chip, create("span", "muted num", count));
+      }));
+    },
+  });
+
+  const refreshTags = () => tagsFeed.load();
+
+  const addTag = async (event) => {
+    event.preventDefault();
+    const name = byId("newTagName").value.trim();
+    if (busy.has("addTag") || !requireFields([["newTagName", name, msg("tags.name_required", "Enter a tag name.")]])) {
+      return;
+    }
+
+    const color = byId("tagColor").value;
+    setBusy("addTag", true);
+    try {
+      await api("POST", "/tags", { name, color });
+      setFieldValue("newTagName", "");
+      notify(msg("tags.created", "Tag created."), "success");
+      refreshTags();
+    } catch (error) {
+      notifyError(error);
+    } finally {
+      setBusy("addTag", false);
+    }
   };
 
-  // ── Tags Panel ──────────────────────────────────────────────
   const tagsPanel = () => {
-    const card = create("section", "card");
-    card.appendChild(create("h2", "title", t("tags.title", "Tags")));
-    card.appendChild(create("p", "subtitle", t("tags.subtitle", "Organize your scans with color-coded tags.")));
-
-    const host = create("div");
-    host.id = "tagsHost";
-    card.appendChild(host);
-
-    const controls = create("div", "controls");
-    controls.style.marginTop = "10px";
-
-    const nameInput = create("input");
-    nameInput.placeholder = t("tags.name_placeholder", "Tag name");
-    nameInput.style.maxWidth = "200px";
-
-    const colorInput = create("input");
-    colorInput.type = "color";
-    colorInput.value = "#6b7280";
-    colorInput.style.width = "40px";
-    colorInput.style.height = "32px";
-    colorInput.style.padding = "2px";
-
-    const addBtn = create("button", "secondary", t("tags.add", "Add Tag"));
-    addBtn.type = "button";
-    addBtn.addEventListener("click", async () => {
-      const name = nameInput.value.trim();
-      if (!name) return;
-      try {
-        await api("POST", "/tags", { name, color: colorInput.value });
-        nameInput.value = "";
-        notify(t("tags.created", "Tag created."), "success");
-        refreshTags();
-      } catch (error) {
-        notify(error.message || String(error), "error");
-      }
+    const locked = !canWrite();
+    const color = control("input", "tagColor", {
+      type: "color", className: "swatch", value: DEFAULT_TAG_COLOR, lock: "addTag", locked,
+    });
+    const colorCode = create("span", "mono", color.value, { dir: "ltr" });
+    color.addEventListener("input", () => {
+      colorCode.textContent = color.value;
     });
 
-    controls.appendChild(nameInput);
-    controls.appendChild(colorInput);
-    controls.appendChild(addBtn);
-    card.appendChild(controls);
+    const form = add(
+      create("form", "stack sc-form", undefined, { novalidate: true }),
+      locked && note(t("role.tags_readonly", "Your role can view tags. Adding a tag needs the analyst or admin role.")),
+      field(t("tags.name_placeholder", "Tag name"), control("input", "newTagName", {
+        type: "text", autocomplete: "off", lock: "addTag", locked,
+      })),
+      add(
+        create("div", "f"),
+        create("label", "", t("tags.color", "Color"), { for: "tagColor" }),
+        add(create("div", "color-row"), color, colorCode)
+      ),
+      add(create("div", "actions"), button(t("tags.add", "Add Tag"), {
+        kind: "secondary", type: "submit", id: "addTag", action: "addTag", busyLabel: t("tags.adding", "Adding tag..."), locked,
+      }))
+    );
+    form.addEventListener("submit", addTag);
 
-    const refreshTags = async () => {
-      try {
-        const res = await api("GET", "/tags");
-        const tags = res.data.items || [];
-        clear(host);
-        if (tags.length === 0) {
-          host.appendChild(create("div", "mono", t("tags.empty", "No tags yet.")));
-          return;
-        }
-        tags.forEach((tag) => {
-          const row = create("div", "controls");
-          row.style.marginBottom = "4px";
-          const badge = create("span", "badge", tag.name);
-          badge.style.backgroundColor = tag.color || "#6b7280";
-          badge.style.color = "#fff";
-          badge.style.padding = "2px 8px";
-          badge.style.borderRadius = "4px";
-          const count = create("span", "mono", `(${tag.scan_count || 0} scans)`);
-          row.appendChild(badge);
-          row.appendChild(count);
-          host.appendChild(row);
-        });
-      } catch (error) {
-        host.textContent = error.message || String(error);
-      }
-    };
-    refreshTags();
-
-    return card;
+    return panel("tags", t("tags.title", "Tags"), { subtitle: t("tags.subtitle", "Organize your scans with color-coded tags.") },
+      add(create("div", "split"), tagsFeed.host(), form));
   };
 
-  // ── Scheduled Scans Panel ───────────────────────────────────
+  // ── Scheduled scans ─────────────────────────────────────────
+  const frequencies = () => ({
+    daily: t("schedules.daily", "Daily"),
+    weekly: t("schedules.weekly", "Weekly"),
+    monthly: t("schedules.monthly", "Monthly"),
+    hourly: t("schedules.hourly", "Hourly"),
+  });
+
+  const scheduleRow = (schedule) => {
+    const active = Number(schedule.is_active) === 1;
+    const action = `toggleSchedule-${schedule.id}`;
+    const [day, time] = splitTimestamp(utcTimestamp(schedule.next_run_at));
+    const info = add(
+      create("div", "stack"),
+      add(
+        create("div", "sc-name"),
+        create("bdi", "any", schedule.name),
+        active ? badge("active", t("schedules.active", "Active")) : badge("paused", t("schedules.paused", "Paused"))
+      ),
+      add(
+        create("div", "sc-meta"),
+        add(create("span"), frequencies()[schedule.schedule_cron] || create("bdi", "mono", schedule.schedule_cron, { dir: "ltr" })),
+        add(
+          create("span", "", `${t("schedules.next", "Next")}: `),
+          add(create("bdi", "d num"), day, time && create("span", "nb", time))
+        ),
+        !active && create("span", "", t("schedules.paused_note", "Does not run while paused."))
+      )
+    );
+    info.style.gap = "6px";
+
+    return add(create("li"), info, button(active ? t("schedules.pause", "Pause") : t("schedules.resume", "Resume"), {
+      kind: "secondary",
+      icon: active ? "pause" : "play",
+      id: action,
+      action,
+      extra: `: ${schedule.name}`,
+      locked: !canWrite(),
+      onClick: async () => {
+        setBusy(action, true);
+        try {
+          await api("POST", `/schedules/${schedule.id}/toggle`, { active: !active });
+          await refreshSchedules();
+        } catch (error) {
+          notifyError(error);
+        } finally {
+          setBusy(action, false);
+        }
+      },
+    }));
+  };
+
+  const schedulesFeed = createFeed({
+    hostId: "schedulesHost",
+    path: "/schedules",
+    loadingRows: 4,
+    loadingText: msg("schedules.loading", "Loading schedules..."),
+    errorTitle: msg("error.schedules_load", "Could not load schedules"),
+    draw: (data) => {
+      const items = data.items || [];
+      return items.length
+        ? add(create("ul", "scheds"), items.map(scheduleRow))
+        : empty(t("schedules.empty", "No scheduled scans."));
+    },
+  });
+
+  const refreshSchedules = () => schedulesFeed.load();
+
+  const createSchedule = async (event) => {
+    event.preventDefault();
+    if (busy.has("createSchedule")) {
+      return;
+    }
+
+    const name = byId("schedName").value.trim();
+    const targets = lines(byId("schedTargets").value);
+    const keywords = sanitizeKeywordList(byId("schedKeywords").value || "casino");
+    const cron = byId("schedCron").value;
+    const filled = requireFields([
+      ["schedName", name, msg("schedules.name_required", "Enter a schedule name.")],
+      ["schedTargets", targets.length > 0, msg("scan.target_required", "Please enter at least one target.")],
+    ]);
+    if (!filled) {
+      notify(msg("schedules.fill_required", "Fill in name and targets."), "warning");
+      return;
+    }
+
+    setBusy("createSchedule", true);
+    try {
+      await api("POST", "/schedules", { name, targets, keywords, cron });
+      setFieldValue("schedName", "");
+      setFieldValue("schedTargets", "");
+      notify(msg("schedules.created", "Schedule created."), "success");
+      refreshSchedules();
+    } catch (error) {
+      notifyError(error);
+    } finally {
+      setBusy("createSchedule", false);
+    }
+  };
+
   const schedulesPanel = () => {
-    const card = create("section", "card");
-    card.appendChild(create("h2", "title", t("schedules.title", "Scheduled Scans")));
-    card.appendChild(create("p", "subtitle", t("schedules.subtitle", "Set up recurring scans on a schedule.")));
+    const locked = !canWrite();
+    const entry = (tag, id, attrs) => control(tag, id, { lock: "createSchedule", locked, ...attrs });
+    const form = add(
+      create("form", "stack sc-form", undefined, { novalidate: true }),
+      locked && note(t("role.schedules_readonly", "Your role can view schedules. Changing them needs the analyst or admin role.")),
+      field(t("schedules.name_placeholder", "Schedule name"), entry("input", "schedName", { type: "text", autocomplete: "off" })),
+      field(t("schedules.frequency", "Frequency"), entry("select", "schedCron", { value: "daily", options: Object.entries(frequencies()) })),
+      field(t("schedules.targets_placeholder", "Targets (one per line)"), entry("textarea", "schedTargets", {
+        rows: "3", dir: "ltr", spellcheck: "false", placeholder: "example.com",
+      })),
+      field(t("schedules.keywords_placeholder", "Keywords (comma-separated)"), entry("input", "schedKeywords", {
+        type: "text", dir: "auto", value: "casino",
+      })),
+      add(create("div", "actions"), button(t("schedules.create", "Create Schedule"), {
+        type: "submit", id: "createSchedule", action: "createSchedule",
+        busyLabel: t("schedules.creating", "Creating schedule..."), locked,
+      }))
+    );
+    form.addEventListener("submit", createSchedule);
 
-    const host = create("div");
-    host.id = "schedulesHost";
-    card.appendChild(host);
-
-    const form = create("div", "shell");
-    form.style.marginTop = "10px";
-
-    const nameInput = create("input");
-    nameInput.placeholder = t("schedules.name_placeholder", "Schedule name");
-
-    const cronSelect = create("select");
-    [
-      ["daily", t("schedules.daily", "Daily")],
-      ["weekly", t("schedules.weekly", "Weekly")],
-      ["monthly", t("schedules.monthly", "Monthly")],
-      ["hourly", t("schedules.hourly", "Hourly")],
-    ].forEach(([value, label]) => {
-      const opt = create("option", "", label);
-      opt.value = value;
-      cronSelect.appendChild(opt);
-    });
-
-    const schedTargets = create("textarea");
-    schedTargets.rows = 3;
-    schedTargets.placeholder = t("schedules.targets_placeholder", "Targets (one per line)");
-
-    const schedKeywords = create("input");
-    schedKeywords.placeholder = t("schedules.keywords_placeholder", "Keywords (comma-separated)");
-    schedKeywords.value = "casino";
-
-    const addBtn = create("button", "", t("schedules.create", "Create Schedule"));
-    addBtn.type = "button";
-    addBtn.addEventListener("click", async () => {
-      const name = nameInput.value.trim();
-      const targets = schedTargets.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      const keywords = sanitizeKeywordList(schedKeywords.value || "casino");
-      const cron = cronSelect.value;
-      if (!name || !targets.length) {
-        notify(t("schedules.fill_required", "Fill in name and targets."), "warning");
-        return;
-      }
-      try {
-        await api("POST", "/schedules", { name, targets, keywords, cron });
-        nameInput.value = "";
-        schedTargets.value = "";
-        notify(t("schedules.created", "Schedule created."), "success");
-        refreshSchedules();
-      } catch (error) {
-        notify(error.message || String(error), "error");
-      }
-    });
-
-    form.appendChild(nameInput);
-    form.appendChild(cronSelect);
-    form.appendChild(schedTargets);
-    form.appendChild(schedKeywords);
-    form.appendChild(addBtn);
-    card.appendChild(form);
-
-    const refreshSchedules = async () => {
-      try {
-        const res = await api("GET", "/schedules");
-        const items = res.data.items || [];
-        clear(host);
-        if (items.length === 0) {
-          host.appendChild(create("div", "mono", t("schedules.empty", "No scheduled scans.")));
-          return;
-        }
-        items.forEach((s) => {
-          const row = create("div", "controls");
-          row.style.marginBottom = "6px";
-          const active = Number(s.is_active) === 1;
-          const badge = create("span", `badge ${active ? "completed" : "cancelled"}`, active ? "ACTIVE" : "PAUSED");
-          const info = create("span", "mono", `${s.name} | ${s.schedule_cron} | ${t("schedules.next", "Next")}: ${s.next_run_at || "-"}`);
-          const toggleBtn = create("button", "secondary", active ? t("schedules.pause", "Pause") : t("schedules.resume", "Resume"));
-          toggleBtn.type = "button";
-          toggleBtn.addEventListener("click", async () => {
-            try {
-              await api("POST", `/schedules/${s.id}/toggle`, { active: !active });
-              refreshSchedules();
-            } catch (error) {
-              notify(error.message || String(error), "error");
-            }
-          });
-          row.appendChild(badge);
-          row.appendChild(info);
-          row.appendChild(toggleBtn);
-          host.appendChild(row);
-        });
-      } catch (error) {
-        host.textContent = error.message || String(error);
-      }
-    };
-    refreshSchedules();
-
-    return card;
+    return panel("schedules", t("schedules.title", "Scheduled Scans"), {
+      subtitle: t("schedules.subtitle", "Set up recurring scans on a schedule."),
+    }, add(create("div", "split wide"), schedulesFeed.host(), form));
   };
 
-  const dashboardFeed = { reset: () => {}, load: () => {} };
-  const tagsFeed = dashboardFeed;
-  const schedulesFeed = dashboardFeed;
-  const refreshTags = () => {};
-  const refreshSchedules = () => {};
+  // ── Software updates ────────────────────────────────────────
+  const UPDATE_COMMAND = "php bin/updater.php --apply-approved";
+  const UPDATE_ACTIONS = ["checkUpdates", "approveUpdate", "revokeApproval"];
 
   let updaterStatus = null;
   let updaterStatusLoading = false;
+
+  const resetUpdater = () => {
+    updaterStatus = null;
+    updaterStatusLoading = false;
+  };
 
   const refreshUpdaterStatus = async (silent = true) => {
     if (!isAdminUser()) {
@@ -1598,7 +1634,7 @@
       return updaterStatus;
     } catch (error) {
       if (!silent) {
-        notify(error.message || String(error), "error");
+        notifyError(error);
       }
       throw error;
     } finally {
@@ -1606,121 +1642,161 @@
     }
   };
 
-  const checkForUpdatesAction = async (force = false) => {
-    try {
-      const res = await api("POST", "/updates/check", { force });
-      updaterStatus = res?.data?.update || updaterStatus;
-      notify(t("update.check_success", "Update check completed."), "success");
-      render();
-    } catch (error) {
-      notify(error.message || String(error), "error");
-    }
-  };
-
-  const approveUpdateAction = async () => {
-    const version = updaterStatus?.latestVersion || "";
-    if (!version) {
-      notify(t("update.no_pending", "No pending update found."), "warning");
+  /** Loads the status once per session; the panel shows its waiting state until then. */
+  const loadUpdater = async () => {
+    if (!isAdminUser() || updaterStatus !== null || updaterStatusLoading) {
       return;
     }
 
     try {
-      const res = await api("POST", "/updates/approve", { version });
-      updaterStatus = res?.data?.update || updaterStatus;
-      notify(t("update.approve_success", "Update approved."), "success");
-      render();
+      await refreshUpdaterStatus(true);
+      updaterStatus = updaterStatus || {};
     } catch (error) {
-      notify(error.message || String(error), "error");
+      if (error.abandoned) {
+        return;
+      }
+      updaterStatus = { status: "failed", lastError: error.text || error.message };
+    }
+    if (isAdminUser()) {
+      refreshPanel(updaterPanel());
     }
   };
 
-  const revokeApprovalAction = async () => {
-    const version = updaterStatus?.approvedVersion || "";
+  /** Runs one update request; `done` turns the new status into a message. */
+  const updaterRequest = async (action, path, payload, done) => {
+    setBusy(action, true);
     try {
-      const payload = version ? { version } : {};
-      const res = await api("POST", "/updates/revoke-approval", payload);
+      const res = await api("POST", path, payload);
       updaterStatus = res?.data?.update || updaterStatus;
-      notify(t("update.revoke_success", "Approval revoked."), "success");
-      render();
+      notify(...done(updaterStatus));
     } catch (error) {
-      notify(error.message || String(error), "error");
+      notifyError(error);
+    } finally {
+      setBusy(action, false);
+      if (isAdminUser()) {
+        refreshPanel(updaterPanel());
+      }
     }
+  };
+
+  const checkForUpdatesAction = (force = false) =>
+    // A failed request to GitHub also answers 200; only the status tells.
+    updaterRequest("checkUpdates", "/updates/check", { force }, (update) => (update?.status === "failed"
+      ? [msg("update.check_failed", "Update check failed. See Last Error."), "error"]
+      : [msg("update.check_success", "Update check completed."), "success"]));
+
+  const approveUpdateAction = async () => {
+    const version = updaterStatus?.latestVersion || "";
+    if (!version) {
+      notify(msg("update.no_pending", "No pending update found."), "warning");
+      return;
+    }
+
+    await updaterRequest("approveUpdate", "/updates/approve", { version }, () =>
+      [msg("update.approve_success", "Update approved."), "success"]);
+  };
+
+  const revokeApprovalAction = () => {
+    const version = updaterStatus?.approvedVersion || "";
+    const cancel = cancelButton();
+    showDialog(t("update.revoke_title", "Revoke approval for {version}?", { version }), {
+      body: create("p", "", t("update.revoke_body", "The CLI will not apply this version until it is approved again.")),
+      actions: [
+        cancel,
+        button(t("update.revoke", "Revoke approval"), {
+          kind: "danger solid",
+          onClick: () => {
+            closeDialog();
+            updaterRequest("revokeApproval", "/updates/revoke-approval", version ? { version } : {}, () =>
+              [msg("update.revoke_success", "Approval revoked."), "success"]);
+          },
+        }),
+      ],
+      focus: cancel,
+    });
+  };
+
+  const updateStatusBadge = (status) => {
+    const labels = {
+      idle: t("update.status_idle", "Idle"),
+      update_available: t("update.status_update_available", "Update available"),
+      approved: t("update.status_approved", "Approved"),
+      applying: t("update.status_applying", "Installing"),
+      applied: t("update.status_applied", "Installed"),
+      rolled_back: t("update.status_rolled_back", "Rolled back"),
+      failed: t("update.status_failed", "Failed"),
+    };
+    return labels[status] ? badge(status, labels[status]) : badge("", String(status));
+  };
+
+  const updateSteps = (status) => {
+    const current = { update_available: 1, approved: 2, applying: 2, rolled_back: 2, applied: 3 }[status] || 0;
+    return add(create("ol", "steps"), [
+      t("update.step_check", "Check"),
+      t("update.step_approve", "Approve"),
+      t("update.step_apply", "Apply from the CLI"),
+    ].map((label, index) => create("li", index < current ? "done" : "", label, {
+      "aria-current": index === current && "step",
+    })));
   };
 
   const updaterPanel = () => {
-    const card = create("section", "card");
-    card.appendChild(create("h2", "title", t("update.title", "Software Updates")));
-    card.appendChild(create("p", "subtitle", t("update.subtitle", "Check GitHub releases and approve safe updates for CLI apply.")));
+    const title = t("update.title", "Software Updates");
+    const subtitle = t("update.subtitle", "Check GitHub releases and approve safe updates for CLI apply.");
 
-    if (updaterStatusLoading && updaterStatus === null) {
-      card.appendChild(create("div", "mono", t("update.loading", "Loading update status...")));
-      return card;
+    if (updaterStatus === null) {
+      return panel("updates", title, { subtitle }, loading(t("update.loading", "Loading update status..."), 4));
     }
 
-    const status = updaterStatus || {};
-    const statsGrid = create("div", "stats");
-    const cards = [
-      [t("update.installed", "Installed"), status.installedVersion || "-"],
-      [t("update.latest", "Latest"), status.latestVersion || "-"],
-      [t("update.status", "Status"), status.status || "idle"],
-      [t("update.last_check", "Last Check"), formatTimestamp(status.lastCheckAt)],
-      [t("update.last_apply", "Last Apply"), formatTimestamp(status.lastApplyAt)],
-    ];
+    const status = updaterStatus;
+    const phase = status.status || "idle";
+    const time = (value) => {
+      const [day, hour] = splitTimestamp(value);
+      return [day, hour && create("span", "nb", hour)];
+    };
+    const fact = (label, value) => add(
+      create("div"),
+      create("dt", "", label),
+      add(create("dd"), create("bdi", "", value ? textOf(value) : "-"))
+    );
+    const waiting = () => UPDATE_ACTIONS.some((action) => busy.has(action));
 
-    cards.forEach(([label, value]) => {
-      const stat = create("div", "stat");
-      stat.appendChild(create("div", "label", label));
-      stat.appendChild(create("div", "value", String(value)));
-      statsGrid.appendChild(stat);
-    });
-
-    card.appendChild(statsGrid);
-
-    const meta = create("div", "shell");
-    meta.appendChild(create("div", "mono", `${t("update.approved", "Approved")}: ${status.approvedVersion || "-"}`));
-    meta.appendChild(create("div", "mono", `${t("update.transport", "Last Transport")}: ${status.lastTransport || "-"}`));
-    meta.appendChild(create("div", "mono", `${t("update.error", "Last Error")}: ${status.lastError || "-"}`));
-    card.appendChild(meta);
-
-    const controls = create("div", "controls");
-    const checkBtn = create("button", "secondary", t("update.check", "Check for updates"));
-    checkBtn.type = "button";
-    checkBtn.addEventListener("click", () => checkForUpdatesAction(true));
-
-    const approveBtn = create("button", "", t("update.approve", "Approve update"));
-    approveBtn.type = "button";
-    const canApprove = Boolean(status.latestVersion && status.status === "update_available");
-    approveBtn.disabled = !canApprove;
-    approveBtn.addEventListener("click", approveUpdateAction);
-
-    const revokeBtn = create("button", "danger", t("update.revoke", "Revoke approval"));
-    revokeBtn.type = "button";
-    revokeBtn.disabled = !status.approvedVersion;
-    revokeBtn.addEventListener("click", revokeApprovalAction);
-
-    controls.appendChild(checkBtn);
-    controls.appendChild(approveBtn);
-    controls.appendChild(revokeBtn);
-    card.appendChild(controls);
-
-    card.appendChild(create("small", "hint", t("update.apply_hint", "Applying updates runs only via CLI/cron: `php bin/updater.php --apply-approved`.")));
-    return card;
-  };
-
-  const resetUpdater = () => {
-    updaterStatus = null;
-    updaterStatusLoading = false;
-  };
-
-  const loadUpdater = async () => {
-    if (isAdminUser() && updaterStatus === null && !updaterStatusLoading) {
-      await refreshUpdaterStatus(true).catch((error) => {
-        updaterStatus = { status: "failed", lastError: error?.message || String(error) };
-      });
-      if (isAdminUser()) {
-        render();
-      }
-    }
+    return panel("updates", title, { subtitle },
+      updateSteps(phase),
+      statList([
+        [t("update.installed", "Installed"), create("bdi", "", status.installedVersion || "-")],
+        [t("update.latest", "Latest"), create("bdi", "", status.latestVersion || "-")],
+        [t("update.status", "Status"), updateStatusBadge(phase), true],
+        [t("update.last_check", "Last Check"), time(status.lastCheckAt), true],
+        [t("update.last_apply", "Last Apply"), time(status.lastApplyAt), true],
+      ]),
+      add(
+        create("dl", "facts"),
+        fact(t("update.approved", "Approved"), status.approvedVersion),
+        fact(t("update.transport", "Last Transport"), status.lastTransport),
+        fact(t("update.error", "Last Error"), status.lastError)
+      ),
+      add(
+        create("div", "actions"),
+        button(t("update.check", "Check for updates"), {
+          kind: "secondary", id: "checkUpdates", action: "checkUpdates",
+          busyLabel: t("update.checking", "Checking for updates..."), onClick: () => checkForUpdatesAction(true),
+        }),
+        button(t("update.approve", "Approve update"), {
+          id: "approveUpdate", action: "approveUpdate",
+          locked: () => waiting() || !(status.latestVersion && phase === "update_available"), onClick: approveUpdateAction,
+        }),
+        button(t("update.revoke", "Revoke approval"), {
+          kind: "danger", id: "revokeApproval", action: "revokeApproval",
+          locked: () => waiting() || !status.approvedVersion, onClick: revokeApprovalAction,
+        })
+      ),
+      add(
+        create("div"),
+        create("p", "hint", t("update.apply_note", "Applying updates runs only via CLI/cron:")),
+        create("code", "cmd", UPDATE_COMMAND, { tabindex: "0" })
+      )
+    );
   };
 
   // ── Language ────────────────────────────────────────────────
