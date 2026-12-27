@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\TokenScope;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -14,14 +16,18 @@ final class FeatureController extends ApiController
 
     public function discoverSitemap(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
 
         $locale = $this->app->translator()->resolveLocale($request, $user['locale'] ?? null);
+        if (!$this->requireCsrf($request, $locale)) {
+            return;
+        }
+
         $payload = $request->json();
-        $domain = trim((string) ($payload['domain'] ?? ''));
+        $domain = trim(Utils::text($payload['domain'] ?? ''));
 
         if ($domain === '') {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
@@ -52,15 +58,19 @@ final class FeatureController extends ApiController
 
     public function bulkImport(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
 
         $locale = $this->app->translator()->resolveLocale($request, $user['locale'] ?? null);
+        if (!$this->requireCsrf($request, $locale)) {
+            return;
+        }
+
         $payload = $request->json();
-        $content = (string) ($payload['content'] ?? '');
-        $format = (string) ($payload['format'] ?? 'auto');
+        $content = Utils::text($payload['content'] ?? '');
+        $format = Utils::text($payload['format'] ?? 'auto');
 
         if ($content === '') {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
@@ -91,7 +101,7 @@ final class FeatureController extends ApiController
 
     public function listTags(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -101,7 +111,7 @@ final class FeatureController extends ApiController
 
     public function createTag(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -112,8 +122,8 @@ final class FeatureController extends ApiController
         }
 
         $payload = $request->json();
-        $name = trim((string) ($payload['name'] ?? ''));
-        $color = trim((string) ($payload['color'] ?? '#6b7280'));
+        $name = trim(Utils::text($payload['name'] ?? ''));
+        $color = trim(Utils::text($payload['color'] ?? '#6b7280'));
 
         if ($name === '') {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
@@ -137,7 +147,7 @@ final class FeatureController extends ApiController
 
     public function deleteTag(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::ADMIN_WRITE);
         if (!$user) {
             return;
         }
@@ -149,6 +159,7 @@ final class FeatureController extends ApiController
 
         $tagId = (int) ($params['id'] ?? 0);
         $this->app->tags()->deleteTag($tagId);
+        $this->audit($user, 'tag.deleted', ['id' => $tagId]);
         Response::envelopeSuccess(['deleted' => true]);
     }
 
@@ -157,7 +168,7 @@ final class FeatureController extends ApiController
      */
     public function attachTags(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -191,7 +202,7 @@ final class FeatureController extends ApiController
      */
     public function scanJobTags(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -205,7 +216,7 @@ final class FeatureController extends ApiController
 
     public function listSchedules(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -215,7 +226,7 @@ final class FeatureController extends ApiController
 
     public function createSchedule(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -228,7 +239,10 @@ final class FeatureController extends ApiController
         $payload = $request->json();
         try {
             $schedule = $this->app->schedules()->createSchedule((int) $user['id'], $payload);
+            $this->audit($user, 'schedule.created', ['id' => (int) $schedule['id'], 'name' => $schedule['name']]);
             Response::envelopeSuccess(['schedule' => $schedule], [], 201);
+        } catch (LimitExceededException $e) {
+            $this->limitExceeded($e, $locale);
         } catch (\Throwable $e) {
             Response::envelopeError(
                 'schedule_create_failed',
@@ -246,7 +260,7 @@ final class FeatureController extends ApiController
      */
     public function toggleSchedule(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -261,6 +275,7 @@ final class FeatureController extends ApiController
         $active = (bool) ($payload['active'] ?? true);
 
         $this->app->schedules()->toggleSchedule($scheduleId, $active);
+        $this->audit($user, 'schedule.toggled', ['id' => $scheduleId, 'active' => $active]);
         $schedule = $this->app->schedules()->getSchedule($scheduleId);
         Response::envelopeSuccess(['schedule' => $schedule]);
     }
@@ -270,7 +285,7 @@ final class FeatureController extends ApiController
      */
     public function deleteSchedule(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::ADMIN_WRITE);
         if (!$user) {
             return;
         }
@@ -282,6 +297,7 @@ final class FeatureController extends ApiController
 
         $scheduleId = (int) ($params['id'] ?? 0);
         $this->app->schedules()->deleteSchedule($scheduleId);
+        $this->audit($user, 'schedule.deleted', ['id' => $scheduleId]);
         Response::envelopeSuccess(['deleted' => true]);
     }
 
@@ -289,7 +305,7 @@ final class FeatureController extends ApiController
 
     public function dashboard(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }

@@ -9,6 +9,12 @@ use ForbiddenChecker\Http\Response;
 
 final class UiController extends ApiController
 {
+    public static function contentSecurityPolicy(string $nonce): string
+    {
+        return "default-src 'none'; script-src 'self' 'nonce-$nonce'; style-src 'self'; font-src 'self'; img-src 'self' data:;"
+            . " connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    }
+
     public function app(Request $request): void
     {
         $user = $this->user($request);
@@ -25,7 +31,11 @@ final class UiController extends ApiController
             'csrfToken' => $csrf,
             'user' => $user,
             'apiBase' => '/api/v1',
+            'legacyEnabled' => $this->app->config()['compat_legacy_enabled'],
+            'tokenDays' => $this->app->config()['api_token_days'],
         ];
+
+        $nonce = base64_encode(random_bytes(18));
 
         // Styles are bound to .app and its dir attribute, so both hosts carry the locale as well.
         $langDir = 'lang="' . htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') . '" dir="' . ($rtl ? 'rtl' : 'ltr') . '"';
@@ -51,11 +61,11 @@ final class UiController extends ApiController
   <div class="app overlay" id="overlayHost" ' . $langDir . '>
     <div class="toasts" id="noticeHost" role="status" aria-live="polite"></div>
   </div>
-  <script>window.__FCC_STATE__ = ' . json_encode($initialState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>
+  <script nonce="' . $nonce . '">window.__FCC_STATE__ = ' . json_encode($initialState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>
   <script src="/assets/app.js" defer></script>
 </body>
 </html>';
 
-        Response::html($html);
+        Response::html($html, 200, ['Content-Security-Policy' => self::contentSecurityPolicy($nonce)]);
     }
 }

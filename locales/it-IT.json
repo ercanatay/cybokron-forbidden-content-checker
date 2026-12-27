@@ -190,7 +190,7 @@
     "update.revoke_title": "Revocare l'approvazione per {version}?",
     "update.revoke_body": "La CLI non applicherà questa versione finché non verrà approvata di nuovo.",
     "token.scope": "Ambito",
-    "token.no_expiry": "Questo token non scade.",
+    "token.expiry_days": "Questo token scade dopo {days} giorni.",
     "token.name_required": "Inserisci un nome per il token.",
     "token.issuing": "Generazione token in corso...",
     "token.value": "Token",
@@ -204,5 +204,7 @@
     "error.update_approve": "Impossibile approvare l'aggiornamento. Ricarica la pagina e riprova.",
     "error.update_revoke": "Impossibile revocare l'approvazione. Ricarica la pagina e riprova.",
     "error.internal": "Si è verificato un errore interno.",
-    "error.unexpected_response": "Il server ha inviato una risposta inattesa."
+    "error.unexpected_response": "Il server ha inviato una risposta inattesa.",
+    "error.limit_exceeded": "La richiesta supera un limite. Usa voci in numero inferiore o più brevi.",
+    "stats.suppressed": "{count} nascoste dalle regole di soppressione"
 }

@@ -24,10 +24,10 @@ final class MetricsService
 
     public function readiness(): array
     {
-        $pending = (int) $this->pdo->query("SELECT COUNT(1) FROM scan_jobs WHERE status IN ('queued', 'running')")->fetchColumn();
+        // Fails until the tables exist. Public, so it tells nothing about the scans.
+        $this->pdo->query('SELECT 1 FROM scan_jobs LIMIT 1')->fetchAll();
         return [
             'ready' => true,
-            'pending_jobs' => $pending,
             'timestamp' => gmdate('c'),
         ];
     }

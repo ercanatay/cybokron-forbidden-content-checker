@@ -14,6 +14,7 @@ if ($isLegacyAjax) {
     exit;
 }
 
+fcc_harden_output();
 header('X-FCC-Deprecated: true');
 header('Location: /', true, 302);
 exit;

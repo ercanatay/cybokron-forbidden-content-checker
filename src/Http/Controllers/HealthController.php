@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 
@@ -23,6 +24,11 @@ final class HealthController extends ApiController
 
     public function metrics(Request $request): void
     {
+        if (!$this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::METRICS_READ)) {
+            return;
+        }
+
+        header('Cache-Control: no-store');
         header('Content-Type: text/plain; version=0.0.4; charset=utf-8');
         echo $this->app->metrics()->prometheus();
     }

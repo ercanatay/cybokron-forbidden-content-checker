@@ -8,6 +8,18 @@ set_exception_handler('fcc_handle_exception');
 
 [$app, $router, $request] = fcc_bootstrap();
 
+if ($request->isBodyLargerThan(\ForbiddenChecker\Http\Request::MAX_BODY_BYTES)) {
+    \ForbiddenChecker\Http\Response::envelopeError(
+        'payload_too_large',
+        'The request body is too large.',
+        (string) $app->config()['default_locale'],
+        \ForbiddenChecker\Support\Utils::traceId(),
+        ['limit' => \ForbiddenChecker\Http\Request::MAX_BODY_BYTES],
+        413
+    );
+    exit;
+}
+
 $dispatched = $router->dispatch($request);
 if (!$dispatched) {
     \ForbiddenChecker\Http\Response::json([

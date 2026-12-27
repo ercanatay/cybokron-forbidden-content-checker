@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\TokenScope;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -12,7 +14,7 @@ final class ScanController extends ApiController
 {
     public function create(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -24,14 +26,17 @@ final class ScanController extends ApiController
 
         $payload = $request->json();
         try {
-            $job = $this->app->scan()->createScanJob((int) $user['id'], $payload);
             $sync = (bool) ($payload['sync'] ?? false);
+            $job = $this->app->scan()->createScanJob((int) $user['id'], $payload, $sync);
+            $this->audit($user, 'scan.created', ['id' => (int) $job['id'], 'targets' => (int) $job['target_count']]);
 
             if ($sync) {
                 $job = $this->app->scan()->processScanJob((int) $job['id'], 'api-sync');
             }
 
             Response::envelopeSuccess(['scan' => $job], ['queued' => !$sync], 201);
+        } catch (LimitExceededException $e) {
+            $this->limitExceeded($e, $locale);
         } catch (\Throwable $e) {
             Response::envelopeError(
                 'scan_create_failed',
@@ -49,7 +54,7 @@ final class ScanController extends ApiController
      */
     public function show(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -70,7 +75,7 @@ final class ScanController extends ApiController
      */
     public function results(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -78,7 +83,7 @@ final class ScanController extends ApiController
         $scanId = (int) ($params['id'] ?? 0);
         Response::envelopeSuccess([
             'scanId' => $scanId,
-            'results' => $this->app->scan()->getScanResults($scanId),
+            'results' => $this->app->scan()->getScanResults($scanId, $request->query('includeSuppressed') === '1'),
         ]);
     }
 
@@ -87,7 +92,7 @@ final class ScanController extends ApiController
      */
     public function diff(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -113,7 +118,7 @@ final class ScanController extends ApiController
 
     public function trends(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
@@ -134,7 +139,7 @@ final class ScanController extends ApiController
      */
     public function cancel(Request $request, array $params): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst']);
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
         if (!$user) {
             return;
         }
@@ -162,6 +167,8 @@ final class ScanController extends ApiController
             );
             return;
         }
+
+        $this->audit($user, 'scan.cancelled', ['id' => $scanId]);
 
         Response::envelopeSuccess([
             'scanId' => $scanId,

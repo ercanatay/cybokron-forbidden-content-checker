@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Domain\Scan;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
+use ForbiddenChecker\Support\Utils;
 use PDO;
 
 final class ScheduleService
@@ -22,12 +23,12 @@ final class ScheduleService
      */
     public function createSchedule(int $userId, array $payload): array
     {
-        $name = trim((string) ($payload['name'] ?? ''));
+        $name = trim(Utils::text($payload['name'] ?? ''));
         $targets = $payload['targets'] ?? [];
         $keywords = $payload['keywords'] ?? [];
         $excludeKeywords = $payload['excludeKeywords'] ?? [];
         $options = $payload['options'] ?? [];
-        $cron = trim((string) ($payload['cron'] ?? ''));
+        $cron = trim(Utils::text($payload['cron'] ?? ''));
 
         if ($name === '') {
             throw new \RuntimeException('Schedule name is required.');
@@ -44,6 +45,9 @@ final class ScheduleService
         if (!$this->isValidCron($cron)) {
             throw new \RuntimeException('Invalid cron expression. Use: hourly, daily, weekly, monthly, or a 5-part cron expression.');
         }
+
+        // A schedule beyond the limits would fail at every run.
+        $this->scanService->limits()->check($targets, $keywords, is_array($excludeKeywords) ? $excludeKeywords : []);
 
         $nextRun = $this->calculateNextRun($cron);
 

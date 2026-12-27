@@ -190,7 +190,7 @@
     "update.revoke_title": "إلغاء اعتماد {version}؟",
     "update.revoke_body": "لن يطبّق CLI هذا الإصدار حتى يُعتمد مرة أخرى.",
     "token.scope": "النطاق",
-    "token.no_expiry": "لا تنتهي صلاحية هذا الرمز.",
+    "token.expiry_days": "تنتهي صلاحية هذا الرمز بعد {days} يومًا.",
     "token.name_required": "أدخل اسم الرمز.",
     "token.issuing": "جارٍ إصدار الرمز...",
     "token.value": "الرمز",
@@ -204,5 +204,7 @@
     "error.update_approve": "تعذّر اعتماد التحديث. أعد تحميل الصفحة ثم حاول مرة أخرى.",
     "error.update_revoke": "تعذّر إلغاء الاعتماد. أعد تحميل الصفحة ثم حاول مرة أخرى.",
     "error.internal": "حدث خطأ داخلي.",
-    "error.unexpected_response": "أرسل الخادم استجابة غير متوقعة."
+    "error.unexpected_response": "أرسل الخادم استجابة غير متوقعة.",
+    "error.limit_exceeded": "يتجاوز الطلب حدًا مسموحًا به. استخدم إدخالات أقل أو أقصر.",
+    "stats.suppressed": "تم إخفاء {count} بواسطة قواعد الاستبعاد"
 }

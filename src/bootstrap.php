@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use ForbiddenChecker\App;
 use ForbiddenChecker\Config;
+use ForbiddenChecker\Domain\Auth\TokenScope;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Controllers\AuthController;
 use ForbiddenChecker\Http\Controllers\ConfigController;
 use ForbiddenChecker\Http\Controllers\HealthController;
@@ -16,6 +18,7 @@ use ForbiddenChecker\Http\Controllers\FeatureController;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Http\Router;
+use ForbiddenChecker\Support\ConfigurationException;
 use ForbiddenChecker\Support\Utils;
 
 if (!class_exists(App::class)) {
@@ -43,29 +46,16 @@ if (!class_exists(App::class)) {
  */
 function fcc_bootstrap(): array
 {
+    fcc_harden_output();
     $config = Config::load();
-
-    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443)
-        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-
-    session_name((string) $config['session_name']);
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => '/',
-        'domain' => '',
-        'secure' => $https,
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
-
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_start();
+    $request = Request::fromGlobals($config['trusted_proxies']);
+    if ($config['hsts_max_age'] > 0 && $request->isHttps()) {
+        header('Strict-Transport-Security: max-age=' . $config['hsts_max_age']);
     }
+    fcc_resume_session($config, $request);
 
     $app = new App($config);
     $router = new Router();
-    $request = Request::fromGlobals();
 
     $ui = new UiController($app);
     $auth = new AuthController($app);
@@ -84,6 +74,8 @@ function fcc_bootstrap(): array
     $router->add('POST', '/api/v1/auth/login', [$auth, 'login']);
     $router->add('POST', '/api/v1/auth/logout', [$auth, 'logout']);
     $router->add('POST', '/api/v1/auth/tokens', [$auth, 'issueToken']);
+    $router->add('GET', '/api/v1/auth/tokens', [$auth, 'listTokens']);
+    $router->add('DELETE', '/api/v1/auth/tokens/{id}', [$auth, 'revokeToken']);
     $router->add('GET', '/api/v1/me', [$auth, 'me']);
 
     $router->add('GET', '/api/v1/locales', [$locale, 'list']);
@@ -99,8 +91,10 @@ function fcc_bootstrap(): array
 
     $router->add('GET', '/api/v1/domain-policies', [$configController, 'listDomainPolicies']);
     $router->add('POST', '/api/v1/domain-policies', [$configController, 'upsertDomainPolicy']);
+    $router->add('DELETE', '/api/v1/domain-policies/{id}', [$configController, 'deleteDomainPolicy']);
     $router->add('GET', '/api/v1/suppression-rules', [$configController, 'listSuppressionRules']);
     $router->add('POST', '/api/v1/suppression-rules', [$configController, 'createSuppressionRule']);
+    $router->add('POST', '/api/v1/suppression-rules/{id}/toggle', [$configController, 'toggleSuppressionRule']);
     $router->add('GET', '/api/v1/scan-profiles', [$configController, 'listScanProfiles']);
     $router->add('POST', '/api/v1/scan-profiles', [$configController, 'createScanProfile']);
     $router->add('GET', '/api/v1/keyword-sets', [$configController, 'listKeywordSets']);
@@ -141,6 +135,75 @@ function fcc_bootstrap(): array
 }
 
 /**
+ * Keeps PHP messages out of web answers and sends the headers all of them have in common.
+ */
+function fcc_harden_output(): void
+{
+    if (PHP_SAPI === 'cli') {
+        return;
+    }
+
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
+
+    header_remove('X-Powered-By');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: same-origin');
+    header('Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()');
+    // For data and errors; the page of the interface replaces it.
+    header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
+}
+
+/**
+ * Prepares sessions and continues the one of the request. A session starts only with a login:
+ * otherwise every anonymous request would leave a file behind.
+ *
+ * @param array<string, mixed> $config
+ */
+function fcc_resume_session(array $config, Request $request): void
+{
+    if (PHP_SAPI === 'cli' || $request->bearerToken() !== null) {
+        return;
+    }
+
+    // Own directory: other applications of the server share the default one and their sessions
+    // must not be valid here.
+    $directory = dirname((string) $config['db_path']) . '/sessions';
+    if (!is_dir($directory)) {
+        @mkdir($directory, 0700, true);
+    }
+    ini_set('session.save_handler', 'files');
+    ini_set('session.save_path', $directory);
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
+    ini_set('session.gc_maxlifetime', (string) $config['session_max_sec']);
+    ini_set('session.gc_probability', '1');
+    ini_set('session.gc_divisor', '100');
+    session_cache_limiter('');
+
+    session_name((string) $config['session_name']);
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'domain' => '',
+        'secure' => $request->isHttps(),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+
+    if ($request->cookie((string) $config['session_name']) === null) {
+        return;
+    }
+
+    session_start();
+    if ($_SESSION === []) {
+        // Unknown or expired cookie.
+        session_destroy();
+    }
+}
+
+/**
  * Last-resort handler for web requests: log the error, answer with the JSON envelope.
  */
 function fcc_handle_exception(\Throwable $e): void
@@ -148,37 +211,52 @@ function fcc_handle_exception(\Throwable $e): void
     $traceId = Utils::traceId();
     error_log('[fcc ' . $traceId . '] ' . $e);
 
+    if ($e instanceof ConfigurationException) {
+        Response::envelopeError('setup_required', 'The application is not set up yet. See the server log.', 'en-US', $traceId, [], 503);
+        return;
+    }
+
     Response::envelopeError('internal_error', 'An internal error occurred.', 'en-US', $traceId, [], 500);
 }
 
-/**
- * @param array<string, mixed>|null $legacyInput
- */
-function fcc_legacy_scan_response(?array $legacyInput = null): void
+function fcc_legacy_scan_response(): void
 {
     [$app, , $request] = fcc_bootstrap();
 
+    if (!$app->config()['compat_legacy_enabled']) {
+        Response::json(['error' => 'The legacy endpoint is turned off. Use /api/v1/scans.'], 410);
+        return;
+    }
+
     $user = $app->auth()->currentUser($request);
+    if (!$app->enforceRateLimit($request, $user)) {
+        Response::json(['error' => 'Rate limit exceeded'], 429);
+        return;
+    }
     if (!$user) {
         Response::json(['error' => 'Unauthorized legacy request'], 401);
         return;
     }
 
-    // Same roles as POST /api/v1/scans.
-    if (!Utils::hasAnyRole((array) ($user['roles'] ?? []), ['admin', 'analyst'])) {
+    // Same roles and scope as POST /api/v1/scans.
+    if (!Utils::hasAnyRole((array) ($user['roles'] ?? []), ['admin', 'analyst']) || !TokenScope::permits($user, TokenScope::SCAN_WRITE)) {
         Response::json(['error' => 'Forbidden legacy request'], 403);
         return;
     }
 
-    $input = $legacyInput;
-    if ($input === null) {
-        $raw = file_get_contents('php://input') ?: '';
-        $decoded = json_decode($raw, true);
-        $input = is_array($decoded) ? $decoded : [];
+    if ($user['auth_type'] !== 'token' && !$app->csrf()->validate($request->header('X-CSRF-Token'))) {
+        Response::json(['error' => 'Invalid CSRF token'], 419);
+        return;
+    }
+    if ($request->isBodyLargerThan(Request::MAX_BODY_BYTES)) {
+        Response::json(['error' => 'Request too large'], 413);
+        return;
     }
 
-    $domain = trim((string) ($input['domain'] ?? ''));
-    $extra = trim((string) ($input['extraKeywords'] ?? ''));
+    $input = $request->json();
+
+    $domain = trim(Utils::text($input['domain'] ?? ''));
+    $extra = trim(Utils::text($input['extraKeywords'] ?? ''));
 
     if ($domain === '') {
         Response::json(['error' => 'Invalid or missing domain'], 400);
@@ -198,12 +276,18 @@ function fcc_legacy_scan_response(?array $legacyInput = null): void
 
     $legacyUserId = (int) $user['id'];
 
-    $scan = $app->scan()->createScanJob($legacyUserId, [
-        'targets' => [$domain],
-        'keywords' => $keywords,
-        'sync' => true,
-        'keywordMode' => 'exact',
-    ]);
+    try {
+        $scan = $app->scan()->createScanJob($legacyUserId, [
+            'targets' => [$domain],
+            'keywords' => $keywords,
+            'sync' => true,
+            'keywordMode' => 'exact',
+        ], true);
+        $app->auth()->audit($legacyUserId, 'scan.created', ['id' => (int) $scan['id'], 'targets' => (int) $scan['target_count'], 'via' => 'legacy']);
+    } catch (LimitExceededException $e) {
+        Response::json(['error' => $e->getMessage()], 422);
+        return;
+    }
     $job = $app->scan()->processScanJob((int) $scan['id'], 'compat-shim');
 
     $results = $app->scan()->getScanResults((int) $job['id']);

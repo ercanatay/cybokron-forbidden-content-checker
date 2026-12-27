@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Http\Controllers;
 
 use ForbiddenChecker\App;
+use ForbiddenChecker\Domain\Auth\TokenScope;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
 
 abstract class ApiController
 {
+    /** How the request of requireAuth() was authenticated: "session" or "token". */
+    private string $authType = 'session';
+
     public function __construct(protected readonly App $app)
     {
     }
@@ -25,9 +30,10 @@ abstract class ApiController
 
     /**
      * @param array<int, string> $roles
+     * @param string $scope What an API token needs for this endpoint. Tokens are refused unless it is named.
      * @return array<string, mixed>|null
      */
-    protected function requireAuth(Request $request, array $roles = []): ?array
+    protected function requireAuth(Request $request, array $roles = [], string $scope = TokenScope::NONE): ?array
     {
         $traceId = Utils::traceId();
         $user = $this->user($request);
@@ -69,6 +75,20 @@ abstract class ApiController
             return null;
         }
 
+        if (!TokenScope::permits($user, $scope)) {
+            Response::envelopeError(
+                'forbidden',
+                $this->app->translator()->t('error.forbidden', $locale),
+                $locale,
+                $traceId,
+                ['requiredScope' => $scope === TokenScope::NONE ? 'session login' : $scope],
+                403
+            );
+            return null;
+        }
+
+        $this->authType = (string) $user['auth_type'];
+
         return $user;
     }
 
@@ -80,8 +100,8 @@ abstract class ApiController
             return true;
         }
 
-        $authHeader = $request->header('Authorization') ?? '';
-        if (str_starts_with(strtolower($authHeader), 'bearer ')) {
+        // Browsers never add a token on their own. The header alone proves nothing.
+        if ($this->authType === 'token') {
             return true;
         }
 
@@ -100,6 +120,29 @@ abstract class ApiController
         );
 
         return false;
+    }
+
+    protected function limitExceeded(LimitExceededException $e, string $locale): void
+    {
+        Response::envelopeError(
+            'limit_exceeded',
+            $this->app->translator()->t('error.limit_exceeded', $locale),
+            $locale,
+            Utils::traceId(),
+            ['field' => $e->field, 'limit' => $e->limit],
+            422
+        );
+    }
+
+    /**
+     * Records who changed what. The kind of login is kept, because a token can be used by others.
+     *
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $details
+     */
+    protected function audit(array $user, string $event, array $details): void
+    {
+        $this->app->auth()->audit((int) $user['id'], $event, $details + ['via' => $this->authType]);
     }
 
     /**

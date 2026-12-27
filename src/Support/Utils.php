@@ -25,6 +25,12 @@ final class Utils
         return false;
     }
 
+    /** Text of a request value; arrays and objects count as missing. */
+    public static function text(mixed $value): string
+    {
+        return is_scalar($value) ? (string) $value : '';
+    }
+
     public static function nowIso(): string
     {
         return gmdate('Y-m-d\TH:i:s\Z');

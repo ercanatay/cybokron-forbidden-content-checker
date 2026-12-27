@@ -8,30 +8,37 @@ use ForbiddenChecker\Domain\Analytics\TrendService;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
+use ForbiddenChecker\Support\HostName;
 use ForbiddenChecker\Support\Utils;
 use PDO;
 
 final class ScanService
 {
-    /** @var array{allow: array<int, string>, deny: array<int, string>}|null Cached domain policies to avoid per-target DB queries */
-    private ?array $domainPoliciesCache = null;
-
     public function __construct(
         private readonly PDO $pdo,
         private readonly Scanner $scanner,
         private readonly UrlNormalizer $urlNormalizer,
+        private readonly DomainPolicy $domainPolicy,
         private readonly QueueService $queueService,
         private readonly NotificationService $notificationService,
         private readonly TrendService $trendService,
-        private readonly Logger $logger
+        private readonly Logger $logger,
+        private readonly ScanLimits $limits = new ScanLimits()
     ) {
+    }
+
+    public function limits(): ScanLimits
+    {
+        return $this->limits;
     }
 
     /**
      * @param array<string, mixed> $payload
+     * @param bool $interactive The caller processes the job while a web request waits
      * @return array<string, mixed>
+     * @throws LimitExceededException
      */
-    public function createScanJob(int $userId, array $payload): array
+    public function createScanJob(int $userId, array $payload, bool $interactive = false): array
     {
         $targets = $this->normalizeTargets($payload['targets'] ?? []);
         if (count($targets) === 0) {
@@ -47,7 +54,12 @@ final class ScanService
             throw new \RuntimeException('At least one keyword is required after exclusions.');
         }
 
-        $keywordMode = (string) ($payload['keywordMode'] ?? 'exact');
+        $this->limits->check(array_column($targets, 'raw'), $keywords, $excludeKeywords, $interactive);
+        if (!($payload['sync'] ?? false) && $this->queueService->countWaiting($userId) >= $this->limits->queuedPerUser) {
+            throw new LimitExceededException('queuedScans', $this->limits->queuedPerUser);
+        }
+
+        $keywordMode = Utils::text($payload['keywordMode'] ?? 'exact');
         if (!in_array($keywordMode, ['exact', 'regex'], true)) {
             $keywordMode = 'exact';
         }
@@ -130,14 +142,18 @@ final class ScanService
     }
 
     /**
+     * Targets without a match have one row with empty match columns; "suppressed_matches" tells
+     * how many matches of the target were hidden.
+     *
      * @return array<int, array<string, mixed>>
      */
-    public function getScanResults(int $scanJobId): array
+    public function getScanResults(int $scanJobId, bool $includeSuppressed = false): array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT sr.*, sm.keyword, sm.title, sm.url, sm.source, sm.severity, sm.is_suppressed
+            "SELECT sr.*, sm.keyword, sm.title, sm.url, sm.source, sm.severity, sm.is_suppressed,
+                    (SELECT COUNT(*) FROM scan_matches h WHERE h.scan_result_id = sr.id AND h.is_suppressed = 1) AS suppressed_matches
              FROM scan_results sr
-             LEFT JOIN scan_matches sm ON sm.scan_result_id = sr.id
+             LEFT JOIN scan_matches sm ON sm.scan_result_id = sr.id" . ($includeSuppressed ? '' : ' AND sm.is_suppressed = 0') . "
              WHERE sr.scan_job_id = :scan_job_id
              ORDER BY sr.id ASC, sm.id ASC"
         );
@@ -169,7 +185,7 @@ final class ScanService
         $this->pdo->prepare('DELETE FROM scan_results WHERE scan_job_id = :id')->execute([':id' => $scanJobId]);
 
         // Worker processes are long-lived; reset per-job caches to avoid stale policy/rule data.
-        $this->domainPoliciesCache = null;
+        $this->domainPolicy->clearCache();
         $this->scanner->clearRuntimeCaches();
 
         $keywords = is_array($job['keywords']) ? $job['keywords'] : [];
@@ -194,6 +210,7 @@ final class ScanService
             'failed' => 0,
             'cancelled' => 0,
             'matches' => 0,
+            'suppressed' => 0,
         ];
 
         foreach ($targets as $targetRow) {
@@ -204,8 +221,9 @@ final class ScanService
             $normalizedTarget = (string) ($targetRow['normalized_target'] ?? '');
             $baseUrl = $this->urlNormalizer->baseUrl($normalizedTarget);
             $domain = $baseUrl ? (string) parse_url($baseUrl, PHP_URL_HOST) : '';
+            $domain = HostName::canonical($domain) ?? $domain;
 
-            if (!$this->isDomainAllowed($domain)) {
+            if (!$this->domainPolicy->isAllowed($domain)) {
                 $this->insertScanResult($scanJobId, (string) $targetRow['raw_target'], $baseUrl, 'cancelled', 'domain_policy_blocked', 'Target blocked by allowlist/denylist policy.', []);
                 $summary['cancelled']++;
                 continue;
@@ -260,6 +278,10 @@ final class ScanService
             }
 
             $summary['matches'] += $matchCount;
+            foreach ($scan['suppressed_matches'] ?? [] as $match) {
+                $this->insertMatch($scanResultId, $match);
+                $summary['suppressed']++;
+            }
             if (isset($summary[$status])) {
                 $summary[$status]++;
             } else {
@@ -286,6 +308,7 @@ final class ScanService
                  failed_count = :failed_count,
                  cancelled_count = :cancelled_count,
                  match_count = :match_count,
+                 suppressed_count = :suppressed_count,
                  finished_at = datetime('now'),
                  updated_at = datetime('now')
              WHERE id = :id"
@@ -297,6 +320,7 @@ final class ScanService
             ':failed_count' => $summary['failed'],
             ':cancelled_count' => $summary['cancelled'],
             ':match_count' => $summary['matches'],
+            ':suppressed_count' => $summary['suppressed'],
             ':id' => $scanJobId,
         ]);
 
@@ -451,7 +475,7 @@ final class ScanService
                 $fromProfile = json_decode((string) ($profile['keywords_json'] ?? '[]'), true);
                 if (is_array($fromProfile)) {
                     foreach ($fromProfile as $kw) {
-                        $kw = trim((string) $kw);
+                        $kw = trim(Utils::text($kw));
                         if ($kw !== '') {
                             $keywords[] = $kw;
                         }
@@ -484,7 +508,7 @@ final class ScanService
         }
         if (is_array($payloadKeywords)) {
             foreach ($payloadKeywords as $kw) {
-                $kw = trim((string) $kw);
+                $kw = trim(Utils::text($kw));
                 if ($kw !== '') {
                     $keywords[] = $kw;
                 }
@@ -497,7 +521,7 @@ final class ScanService
         }
         if (is_array($payloadExcludes)) {
             foreach ($payloadExcludes as $kw) {
-                $kw = trim((string) $kw);
+                $kw = trim(Utils::text($kw));
                 if ($kw !== '') {
                     $excludeKeywords[] = $kw;
                 }
@@ -530,7 +554,7 @@ final class ScanService
         }
 
         foreach ($targetsRaw as $target) {
-            $raw = trim((string) $target);
+            $raw = trim(Utils::text($target));
             if ($raw === '') {
                 continue;
             }
@@ -550,58 +574,6 @@ final class ScanService
         }
 
         return array_values($unique);
-    }
-
-    /**
-     * Loads and caches domain policies (allow/deny lists) from the database.
-     * Policies are stable during a scan run, so a single query replaces O(T)
-     * queries where T = number of targets.
-     *
-     * @return array{allow: array<int, string>, deny: array<int, string>}
-     */
-    private function loadDomainPolicies(): array
-    {
-        if ($this->domainPoliciesCache !== null) {
-            return $this->domainPoliciesCache;
-        }
-
-        $stmt = $this->pdo->query("SELECT list_type, domain FROM domain_policies");
-        $rows = $stmt->fetchAll() ?: [];
-
-        $allow = [];
-        $deny = [];
-        foreach ($rows as $row) {
-            $d = strtolower((string) ($row['domain'] ?? ''));
-            if ((string) ($row['list_type'] ?? '') === 'allow') {
-                $allow[] = $d;
-            } else {
-                $deny[] = $d;
-            }
-        }
-
-        $this->domainPoliciesCache = ['allow' => $allow, 'deny' => $deny];
-
-        return $this->domainPoliciesCache;
-    }
-
-    private function isDomainAllowed(string $domain): bool
-    {
-        if ($domain === '') {
-            return false;
-        }
-
-        $policies = $this->loadDomainPolicies();
-        $lowerDomain = strtolower($domain);
-
-        // If an allowlist exists, the domain must be on it
-        if (count($policies['allow']) > 0) {
-            if (!in_array($lowerDomain, $policies['allow'], true)) {
-                return false;
-            }
-        }
-
-        // Domain must not be on the denylist
-        return !in_array($lowerDomain, $policies['deny'], true);
     }
 
     private function isCircuitOpen(string $domain): bool

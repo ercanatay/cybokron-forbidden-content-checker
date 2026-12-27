@@ -71,6 +71,35 @@ final class HttpApiTest extends TestCase
         $this->assertSame(200, $this->request('POST', "/api/v1/scans/$scanId/cancel", [], $bearer)['status']);
         $this->assertSame(409, $this->request('POST', "/api/v1/scans/$scanId/cancel", [], $bearer)['status']);
 
+        foreach (['*.example.com', 'https://example.com/path', 'a b'] as $invalid) {
+            $this->assertSame(422, $this->request('POST', '/api/v1/domain-policies', ['listType' => 'deny', 'domain' => $invalid], $session)['status'], $invalid);
+        }
+        $policy = $this->request('POST', '/api/v1/domain-policies', ['listType' => 'deny', 'domain' => 'https://Example.com/'], $session)['json']['data'];
+        $this->assertSame('example.com', $policy['domain'], 'The stored host is the one that is compared.');
+        $this->assertSame(200, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
+        $this->assertSame(404, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
+
+        // Broad rules would make every site look clean; changes leave a trace.
+        foreach (['.', 'https?://', 'broken('] as $pattern) {
+            $this->assertSame(422, $this->request('POST', '/api/v1/suppression-rules', ['name' => 'x', 'pattern' => $pattern], $session)['status'], $pattern);
+        }
+        $rule = $this->request('POST', '/api/v1/suppression-rules', ['name' => 'x', 'pattern' => 'royale', 'scopeDomain' => 'https://Example.com/'], $session)['json']['data']['id'];
+        $this->assertSame(200, $this->request('POST', '/api/v1/suppression-rules/' . $rule . '/toggle', ['active' => false], $session)['status']);
+        $rules = $this->request('GET', '/api/v1/suppression-rules', null, $session)['json']['data']['items'];
+        $this->assertSame([0, 'example.com'], [(int) $rules[0]['is_active'], $rules[0]['scope_domain']]);
+        $this->assertSame(404, $this->request('POST', '/api/v1/suppression-rules/999/toggle', ['active' => false], $session)['status']);
+        $events = (new Database($dbPath))->pdo()->query('SELECT DISTINCT event FROM audit_logs')->fetchAll(\PDO::FETCH_COLUMN);
+        $expected = ['scan.created', 'scan.cancelled', 'domain_policy.created', 'domain_policy.deleted', 'suppression_rule.created', 'suppression_rule.toggled'];
+        $this->assertSame([], array_values(array_diff($expected, $events)), 'Changes must be recorded.');
+
+        // Limits are named; an oversized body is not even parsed.
+        foreach ([['sync' => true, 'field' => 'syncChecks', 'count' => 51], ['sync' => false, 'field' => 'targets', 'count' => 1001]] as $case) {
+            $targets = array_map(static fn (int $i): string => "t$i.example", range(1, $case['count']));
+            $refused = $this->request('POST', '/api/v1/scans', ['targets' => $targets, 'keywords' => ['x'], 'sync' => $case['sync']], $bearer);
+            $this->assertSame([422, 'limit_exceeded', $case['field']], [$refused['status'], $refused['json']['error']['code'], $refused['json']['error']['details']['field']]);
+        }
+        $this->assertSame(413, $this->request('POST', '/api/v1/scans', ['targets' => [str_repeat('x', 2100000)]], $bearer)['status']);
+
         // Unexpected failures keep the JSON envelope.
         $pdo->exec('ALTER TABLE tags RENAME TO tags_moved; CREATE TABLE tags (broken TEXT)');
         $error = $this->request('GET', '/api/v1/tags', null, $bearer);
@@ -90,36 +119,10 @@ final class HttpApiTest extends TestCase
     /**
      * @param array<string, mixed>|null $body
      * @param array<int, string> $headers
-     * @return array{status: int, body: string, json: mixed, cookie: string}
+     * @return array{status: int, body: string, json: mixed, cookie: string, headers: array<string, string>}
      */
     private function request(string $method, string $path, ?array $body = null, array $headers = []): array
     {
-        $cookie = '';
-        $ch = curl_init($this->base . $path);
-        curl_setopt_array($ch, [
-            CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_NOBODY => $method === 'HEAD',
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 20,
-            CURLOPT_PROXY => '',
-            CURLOPT_HTTPHEADER => [...$headers, 'Content-Type: application/json'],
-            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$cookie): int {
-                if (preg_match('/^Set-Cookie:\s*([^;]+)/i', $line, $matches) === 1) {
-                    $cookie = $matches[1];
-                }
-                return strlen($line);
-            },
-        ]);
-        if ($body !== null) {
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
-        }
-        $response = (string) curl_exec($ch);
-
-        return [
-            'status' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
-            'body' => $response,
-            'json' => json_decode($response, true),
-            'cookie' => $cookie,
-        ];
+        return $this->http($this->base, $method, $path, $body, $headers);
     }
 }

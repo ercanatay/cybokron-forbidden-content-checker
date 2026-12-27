@@ -9,7 +9,7 @@
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
   const scan = {
-    id: 1, status: "completed", target_count: 1, completed_count: 1, partial_count: 0, failed_count: 0, cancelled_count: 0, match_count: 0,
+    id: 1, status: "completed", target_count: 1, completed_count: 1, partial_count: 0, failed_count: 0, cancelled_count: 0, match_count: 0, suppressed_count: 3,
   };
   const update = { status: "update_available", installedVersion: "1.0.0", latestVersion: "2.0.0", approvedVersion: null };
   const answers = {
@@ -51,6 +51,7 @@
     el("#runLegacy").click();
     check("no legacy request while a scan starts", !waiting.some(({ url }) => url === "/forbidden_checker.php"));
     await answer("/api/v1/scans", { success: true, data: { scan } }, 201);
+    check("hidden matches are mentioned", el("#statsHost").textContent.includes(messages["stats.suppressed"].replace("{count}", "3")), el("#statsHost").textContent);
     check("both runs are open after the scan", !el("#startScan").disabled && !el("#runLegacy").disabled);
 
     el("#runLegacy").click();
@@ -128,6 +129,18 @@
     const host = el("#schedulesHost").getBoundingClientRect();
     const cron = el("#schedulesHost .sc-meta bdi").getBoundingClientRect();
     check("a long cron expression wraps", cron.right <= host.right + 1, `${cron.right} > ${host.right}`);
+
+    // Next login, with the legacy endpoint turned off.
+    window.__FCC_STATE__.legacyEnabled = false;
+    el("#logoutBar").click();
+    await answer("/api/v1/auth/logout", { success: true, data: {} });
+    el("#loginEmail").value = "a@example.com";
+    el("#loginPassword").value = "x";
+    el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["admin"] }, csrfToken: "y" } });
+    check("the legacy button follows the switch of the endpoint", el("#startScan") && !el("#runLegacy"), el("#app").textContent.slice(0, 200));
+
+    check("the page respects its Content-Security-Policy", window.__cspViolations.length === 0, window.__cspViolations.join("; "));
   };
 
   run().catch((error) => check("script", false, error.stack)).finally(() => {

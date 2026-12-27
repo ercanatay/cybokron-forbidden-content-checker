@@ -11,6 +11,10 @@
     "ext-openssl": "*",
     "ext-pdo_sqlite": "*"
   },
+  "suggest": {
+    "ext-intl": "Needed to scan internationalized domain names",
+    "ext-zip": "Needed for XLSX reports and updates without git"
+  },
   "autoload": {
     "psr-4": {
       "ForbiddenChecker\\": "src/"

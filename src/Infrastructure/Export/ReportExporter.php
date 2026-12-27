@@ -47,16 +47,28 @@ final class ReportExporter
 
         $resultsStmt = $this->pdo->prepare(
             'SELECT sr.id, sr.target, sr.base_url, sr.status, sr.error_code, sr.error_message, sr.fetch_details_json,
-                    sm.keyword, sm.title, sm.url, sm.source, sm.severity
+                    sm.keyword, sm.title, sm.url, sm.source, sm.severity,
+                    (SELECT COUNT(*) FROM scan_matches h WHERE h.scan_result_id = sr.id AND h.is_suppressed = 1) AS suppressed_matches
              FROM scan_results sr
-             LEFT JOIN scan_matches sm ON sm.scan_result_id = sr.id
+             LEFT JOIN scan_matches sm ON sm.scan_result_id = sr.id AND sm.is_suppressed = 0
              WHERE sr.scan_job_id = :scan_job_id
              ORDER BY sr.id ASC, sm.id ASC'
         );
         $resultsStmt->execute([':scan_job_id' => $scanJobId]);
 
         $rows = $resultsStmt->fetchAll() ?: [];
-        return ['job' => $job, 'rows' => $rows];
+
+        // Listed apart, so that nobody mistakes a site with hidden matches for a clean one.
+        $suppressed = $this->pdo->prepare(
+            'SELECT sr.target, sm.keyword, sm.title, sm.url, sm.source, sm.severity
+             FROM scan_results sr
+             JOIN scan_matches sm ON sm.scan_result_id = sr.id
+             WHERE sr.scan_job_id = :scan_job_id AND sm.is_suppressed = 1
+             ORDER BY sm.id ASC'
+        );
+        $suppressed->execute([':scan_job_id' => $scanJobId]);
+
+        return ['job' => $job, 'rows' => $rows, 'suppressed' => $suppressed->fetchAll()];
     }
 
     /**
@@ -72,21 +84,22 @@ final class ReportExporter
         }
 
         fwrite($fh, "\xEF\xBB\xBF");
-        fputcsv($fh, ['scan_job_id', 'target', 'base_url', 'status', 'error_code', 'error_message', 'keyword', 'title', 'url', 'source', 'severity'], escape: '');
+        fputcsv($fh, ['scan_job_id', 'target', 'base_url', 'status', 'error_code', 'error_message', 'keyword', 'title', 'url', 'source', 'severity', 'suppressed_matches'], escape: '');
 
         foreach ($data['rows'] as $row) {
             fputcsv($fh, [
                 $scanJobId,
-                $row['target'] ?? '',
-                $row['base_url'] ?? '',
-                $row['status'] ?? '',
-                $row['error_code'] ?? '',
-                $row['error_message'] ?? '',
-                $row['keyword'] ?? '',
-                $row['title'] ?? '',
-                $row['url'] ?? '',
-                $row['source'] ?? '',
+                self::csvText($row['target'] ?? ''),
+                self::csvText($row['base_url'] ?? ''),
+                self::csvText($row['status'] ?? ''),
+                self::csvText($row['error_code'] ?? ''),
+                self::csvText($row['error_message'] ?? ''),
+                self::csvText($row['keyword'] ?? ''),
+                self::csvText($row['title'] ?? ''),
+                self::csvText($row['url'] ?? ''),
+                self::csvText($row['source'] ?? ''),
                 $row['severity'] ?? '',
+                $row['suppressed_matches'],
             ], escape: '');
         }
 
@@ -124,7 +137,7 @@ final class ReportExporter
         }
 
         $sheetRows = [];
-        $sheetRows[] = ['scan_job_id', 'target', 'base_url', 'status', 'error_code', 'error_message', 'keyword', 'title', 'url', 'source', 'severity'];
+        $sheetRows[] = ['scan_job_id', 'target', 'base_url', 'status', 'error_code', 'error_message', 'keyword', 'title', 'url', 'source', 'severity', 'suppressed_matches'];
         foreach ($data['rows'] as $row) {
             $sheetRows[] = [
                 (string) $scanJobId,
@@ -138,6 +151,7 @@ final class ReportExporter
                 (string) ($row['url'] ?? ''),
                 (string) ($row['source'] ?? ''),
                 (string) ($row['severity'] ?? ''),
+                (string) $row['suppressed_matches'],
             ];
         }
 
@@ -191,6 +205,11 @@ final class ReportExporter
             'match_rows' => count(array_filter($data['rows'] ?? [], static fn (array $row): bool => $row['keyword'] !== null)),
         ];
 
+        $suppressed = count($data['suppressed']);
+        if ($suppressed > 0) {
+            $summary['suppressed_rows'] = $suppressed;
+        }
+
         $signature = hash_hmac('sha256', json_encode($summary, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $this->appSecret);
 
         $lines = [
@@ -199,6 +218,7 @@ final class ReportExporter
             'Status: ' . ($summary['status'] ?? 'unknown'),
             'Targets: ' . (string) $summary['targets'],
             'Match Rows: ' . (string) $summary['match_rows'],
+            ...($suppressed > 0 ? ['Hidden by suppression rules: ' . $suppressed] : []),
             'Generated: ' . gmdate('c'),
             'Signature (HMAC-SHA256): ' . $signature,
         ];
@@ -210,6 +230,21 @@ final class ReportExporter
     }
 
     /**
+     * Spreadsheets run a cell that starts like a formula, and titles come from the scanned site. A
+     * leading apostrophe makes it text.
+     */
+    private static function csvText(mixed $value): string
+    {
+        $value = (string) $value;
+
+        return preg_match('/^[=+\-@\t\r\n]/', $value) === 1 && preg_match('/^[+-]?\d+(?:[.,]\d+)?$/D', $value) !== 1
+            ? "'" . $value
+            : $value;
+    }
+
+    /**
+     * Every cell is written as text (inlineStr), which spreadsheets never run as a formula.
+     *
      * @param array<int, array<int, string>> $rows
      */
     private function buildSheetXml(array $rows): string

@@ -15,12 +15,16 @@ final class ConfigTest extends TestCase
 {
     public function run(): void
     {
+        $env = array_filter(getenv(), static fn (string $name): bool => str_starts_with($name, 'FCC_'), ARRAY_FILTER_USE_KEY);
         try {
             $this->testDotEnvIsLoaded();
             $this->testAdminSeedUsesDotEnv();
             $this->testExampleKeysAreRead();
         } finally {
             $this->clearEnv();
+            foreach ($env as $name => $value) {
+                putenv($name . '=' . $value);
+            }
         }
     }
 
@@ -60,7 +64,7 @@ final class ConfigTest extends TestCase
 
     private function testAdminSeedUsesDotEnv(): void
     {
-        $root = $this->projectRoot("FCC_ADMIN_EMAIL=Admin@Example.Test\nFCC_ADMIN_PASSWORD='Secret!\$1'\nFCC_DEFAULT_LOCALE=tr-TR\n");
+        $root = $this->projectRoot("FCC_ADMIN_EMAIL=Admin@Example.Test\nFCC_ADMIN_PASSWORD='Secret!\$1-long'\nFCC_DEFAULT_LOCALE=tr-TR\n");
         $config = Config::load($root);
 
         $db = new Database((string) $config['db_path']);
@@ -70,7 +74,7 @@ final class ConfigTest extends TestCase
         if (session_status() !== PHP_SESSION_ACTIVE) {
             session_start();
         }
-        $user = $auth->login('Admin@Example.Test', 'Secret!$1', null, '127.0.0.1', 'test');
+        $user = $auth->login('Admin@Example.Test', 'Secret!$1-long', null, '127.0.0.1', 'test');
         session_destroy();
 
         $this->assertSame('admin@example.test', $user['email']);

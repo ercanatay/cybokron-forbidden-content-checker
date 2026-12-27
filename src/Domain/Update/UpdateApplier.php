@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Domain\Update;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
+use ForbiddenChecker\Infrastructure\Update\CodeSwap;
 use ForbiddenChecker\Infrastructure\Update\CommandRunner;
+use ForbiddenChecker\Infrastructure\Update\GitHubReleaseClient;
 use ForbiddenChecker\Infrastructure\Update\UpdateStateRepository;
 use ForbiddenChecker\Infrastructure\Update\VersionComparator;
 use Closure;
@@ -15,8 +17,22 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ZipArchive;
 
+/**
+ * Installs exactly the commit that was approved.
+ *
+ * A git repository is updated by git only; everything git refuses stops the update. Installations
+ * without git use the archive of the commit. The database is backed up but never written back: other
+ * processes have it open, and schema changes only add to it.
+ */
 final class UpdateApplier
 {
+    private const WORK_PREFIX = '.fcc-update-';
+    private const KEPT_BACKUPS = 5;
+
+    /** @var (Closure(): void)|null Takes the update back; set before the first change to the code */
+    private ?Closure $undo = null;
+    private ?string $workDir = null;
+
     /**
      * @param callable(string, string, string, ?string): void|null $zipFetcher
      */
@@ -73,6 +89,16 @@ final class UpdateApplier
                 throw new \RuntimeException('Cannot apply update while scan jobs are active.');
             }
 
+            $commit = (string) ($state['approvedCommit'] ?? '');
+            if (!GitHubReleaseClient::isCommit($commit)) {
+                // Approvals of earlier versions name a version only, whose content may have changed since.
+                $state['status'] = 'failed';
+                $state['lastError'] = 'The approval does not name a commit. Check for updates and approve again.';
+                UpdateService::clearApproval($state);
+                $this->stateRepository->saveState($state);
+                throw new \RuntimeException($state['lastError']);
+            }
+
             $targetTag = $this->resolveTargetTag($state, $approvedVersion);
             $state['status'] = 'applying';
             $state['lastError'] = null;
@@ -82,53 +108,36 @@ final class UpdateApplier
             $this->audit($actorUserId, 'update.apply.started', [
                 'approvedVersion' => $approvedVersion,
                 'targetTag' => $targetTag,
+                'commit' => $commit,
             ]);
 
             $backupMeta = [];
             $transport = null;
-            $gitMeta = [
-                'isRepository' => false,
-                'head' => null,
-                'branch' => null,
-            ];
+            $this->undo = null;
+            $this->workDir = null;
+            // The web server may run as another user and must be able to read the code.
+            $umask = umask(0022);
 
             try {
-                $backupMeta = $this->prepareBackups($approvedVersion, $targetTag);
+                $git = $this->captureGitMeta();
+                $transport = $git === null ? 'zip' : 'git';
+                if ($git === null && !$this->allowZipFallback) {
+                    throw new \RuntimeException('This installation is no git repository, and updates from a zip archive are disabled.');
+                }
 
-                $gitMeta = $this->captureGitMeta();
+                $backupMeta = $this->prepareBackups($approvedVersion, $targetTag) + ['commit' => $commit];
 
-                if ($gitMeta['isRepository']) {
-                    try {
-                        $this->applyViaGit($targetTag);
-                        $transport = 'git';
-                    } catch (\Throwable $gitError) {
-                        $isDirtyTree = str_contains($gitError->getMessage(), 'working tree is not clean');
-                        if ($isDirtyTree || !$this->allowZipFallback) {
-                            throw $gitError;
-                        }
-
-                        $this->logger->warning('Git apply failed, falling back to zip.', [
-                            'targetTag' => $targetTag,
-                            'error' => $gitError->getMessage(),
-                        ]);
-
-                        $this->applyViaZip($targetTag);
-                        $transport = 'zip';
-                    }
+                if ($git !== null) {
+                    $this->applyViaGit($targetTag, $commit, $git);
                 } else {
-                    if (!$this->allowZipFallback) {
-                        throw new \RuntimeException('Git repository unavailable and zip fallback is disabled.');
-                    }
-
-                    $this->applyViaZip($targetTag);
-                    $transport = 'zip';
+                    $this->applyViaZip($approvedVersion, $commit, (string) $backupMeta['codeSnapshotPath']);
                 }
 
                 $this->runPostApplyValidation();
 
                 $updatedVersion = $this->readInstalledVersion();
-                if ($this->versionComparator->compare($updatedVersion, $approvedVersion) < 0) {
-                    throw new \RuntimeException('Installed version did not advance after update apply.');
+                if ($updatedVersion !== $approvedVersion) {
+                    throw new \RuntimeException('The installed version is ' . $updatedVersion . ', not the approved ' . $approvedVersion . '.');
                 }
 
                 $state = $this->stateRepository->getState();
@@ -138,11 +147,10 @@ final class UpdateApplier
                 $state['lastError'] = null;
                 $state['lastTransport'] = $transport;
                 $state['rollbackMeta'] = $backupMeta;
-                $state['approvedVersion'] = null;
-                $state['approvedBy'] = null;
-                $state['approvedAt'] = null;
+                UpdateService::clearApproval($state);
                 $state['latestVersion'] = $updatedVersion;
                 $state['latestTag'] = 'v' . $updatedVersion;
+                $state['latestCommit'] = $commit;
                 $this->stateRepository->saveState($state);
 
                 $this->audit($actorUserId, 'update.apply.succeeded', [
@@ -153,19 +161,23 @@ final class UpdateApplier
 
                 return $state;
             } catch (\Throwable $e) {
-                $rollbackSucceeded = false;
+                // null: the code was never touched, so there is nothing to take back.
+                $rollbackSucceeded = null;
                 $rollbackError = null;
 
-                try {
-                    $this->rollback($transport, $gitMeta, $backupMeta);
-                    $rollbackSucceeded = true;
-                } catch (\Throwable $rollbackException) {
-                    $rollbackError = $rollbackException->getMessage();
+                if ($this->undo !== null) {
+                    try {
+                        ($this->undo)();
+                        $rollbackSucceeded = true;
+                    } catch (\Throwable $rollbackException) {
+                        $rollbackSucceeded = false;
+                        $rollbackError = $rollbackException->getMessage();
+                    }
                 }
 
                 $state = $this->stateRepository->getState();
                 $state['installedVersion'] = $this->readInstalledVersion();
-                $state['status'] = $rollbackSucceeded ? 'rolled_back' : 'failed';
+                $state['status'] = $rollbackSucceeded === true ? 'rolled_back' : 'failed';
                 $state['lastApplyAt'] = gmdate('c');
                 $state['lastError'] = $e->getMessage();
                 $state['lastTransport'] = $transport;
@@ -173,6 +185,8 @@ final class UpdateApplier
                     'rollbackSucceeded' => $rollbackSucceeded,
                     'rollbackError' => $rollbackError,
                 ]);
+                // A scheduled run must not try the same failing update again and again.
+                UpdateService::clearApproval($state);
                 $this->stateRepository->saveState($state);
 
                 $this->audit($actorUserId, 'update.apply.failed', [
@@ -181,11 +195,11 @@ final class UpdateApplier
                     'rollbackSucceeded' => $rollbackSucceeded,
                 ]);
 
-                if ($rollbackSucceeded) {
+                if ($rollbackSucceeded === true) {
                     $this->audit($actorUserId, 'update.rollback.succeeded', [
                         'transport' => $transport,
                     ]);
-                } else {
+                } elseif ($rollbackSucceeded === false) {
                     $this->audit($actorUserId, 'update.rollback.failed', [
                         'transport' => $transport,
                         'error' => $rollbackError,
@@ -193,6 +207,12 @@ final class UpdateApplier
                 }
 
                 throw new \RuntimeException('Update apply failed: ' . $e->getMessage(), 0, $e);
+            } finally {
+                umask($umask);
+                // After a failed rollback it may hold the only complete copy of the old code.
+                if ($this->workDir !== null && ($rollbackSucceeded ?? true) !== false) {
+                    CodeSwap::removeTree($this->workDir);
+                }
             }
         });
     }
@@ -217,26 +237,26 @@ final class UpdateApplier
     {
         $backupDir = $this->projectRoot . '/storage/backups/updater';
         if (!is_dir($backupDir)) {
-            mkdir($backupDir, 0775, true);
+            mkdir($backupDir, 0700, true);
         }
 
         $stamp = gmdate('Ymd_His') . '_' . bin2hex(random_bytes(4));
         $dbBackupPath = $backupDir . '/checker-' . $stamp . '.sqlite';
         $codeSnapshotPath = $backupDir . '/code-' . $stamp . '.zip';
 
-        $resolvedDbPath = $this->resolvePath($this->dbPath);
-        if (!is_file($resolvedDbPath)) {
-            throw new \RuntimeException('Database file does not exist for backup: ' . $resolvedDbPath);
-        }
-
-        // In WAL mode recent commits live outside the main file until they are checkpointed.
-        $this->pdo->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetchAll();
-
-        if (!copy($resolvedDbPath, $dbBackupPath)) {
-            throw new \RuntimeException('Unable to create database backup.');
-        }
-
+        // A consistent copy, also while other processes write; copying the file would miss the
+        // write-ahead log.
+        $this->pdo->prepare('VACUUM INTO ?')->execute([$dbBackupPath]);
         $this->createCodeSnapshot($codeSnapshotPath);
+        chmod($dbBackupPath, 0600);
+        chmod($codeSnapshotPath, 0600);
+
+        // The names start with the time.
+        foreach (['checker-*.sqlite', 'code-*.zip'] as $pattern) {
+            foreach (array_slice(array_reverse(glob($backupDir . '/' . $pattern) ?: []), self::KEPT_BACKUPS) as $outdated) {
+                @unlink($outdated);
+            }
+        }
 
         return [
             'createdAt' => gmdate('c'),
@@ -248,40 +268,31 @@ final class UpdateApplier
     }
 
     /**
-     * @return array{isRepository: bool, head: string|null, branch: string|null}
+     * @return array{head: string, branch: string|null, updateBranchHead: string|null}|null null for an installation without git
      */
-    private function captureGitMeta(): array
+    private function captureGitMeta(): ?array
     {
-        $inside = $this->commandRunner->run(['git', 'rev-parse', '--is-inside-work-tree'], $this->projectRoot, 20);
-        if ($inside['exitCode'] !== 0 || trim($inside['stdout']) !== 'true') {
-            return [
-                'isRepository' => false,
-                'head' => null,
-                'branch' => null,
-            ];
+        if (!file_exists($this->projectRoot . '/.git')) {
+            return null;
         }
 
-        $topLevelRes = $this->commandRunner->run(['git', 'rev-parse', '--show-toplevel'], $this->projectRoot, 20);
-        if ($topLevelRes['exitCode'] !== 0 || !$this->isGitRepositoryRoot(trim($topLevelRes['stdout']))) {
-            return [
-                'isRepository' => false,
-                'head' => null,
-                'branch' => null,
-            ];
+        // From here on any problem stops the update. Replacing the files of a repository by an
+        // archive would bypass what git refuses.
+        $topLevel = $this->git(['rev-parse', '--show-toplevel'], 'Unable to read the git repository.');
+        if (!$this->isGitRepositoryRoot($topLevel)) {
+            throw new \RuntimeException('Unable to read the git repository: unexpected root ' . $topLevel . '.');
+        }
+        if ($this->git(['status', '--porcelain'], 'Unable to inspect git working tree status.') !== '') {
+            throw new \RuntimeException('Git working tree is not clean; refusing to apply update.');
         }
 
-        $headRes = $this->commandRunner->run(['git', 'rev-parse', 'HEAD'], $this->projectRoot, 20);
-        if ($headRes['exitCode'] !== 0) {
-            throw new \RuntimeException('Unable to resolve current git HEAD before update.');
-        }
-
-        $branchRes = $this->commandRunner->run(['git', 'branch', '--show-current'], $this->projectRoot, 20);
-        $branch = $branchRes['exitCode'] === 0 ? trim($branchRes['stdout']) : '';
+        $branch = $this->git(['branch', '--show-current'], 'Unable to resolve the current git branch.');
+        $updateBranch = $this->commandRunner->run(['git', 'rev-parse', '--verify', '--quiet', 'refs/heads/' . $this->updateBranch], $this->projectRoot, 20);
 
         return [
-            'isRepository' => true,
-            'head' => trim($headRes['stdout']),
+            'head' => $this->git(['rev-parse', 'HEAD'], 'Unable to resolve current git HEAD before update.'),
             'branch' => $branch !== '' ? $branch : null,
+            'updateBranchHead' => $updateBranch['exitCode'] === 0 ? trim($updateBranch['stdout']) : null,
         ];
     }
 
@@ -315,64 +326,114 @@ final class UpdateApplier
         return $trimmed === '' ? '/' : $trimmed;
     }
 
-    private function applyViaGit(string $targetTag): void
+    /**
+     * @param array{head: string, branch: string|null, updateBranchHead: string|null} $before
+     */
+    private function applyViaGit(string $targetTag, string $commit, array $before): void
     {
-        $statusRes = $this->commandRunner->run(['git', 'status', '--porcelain'], $this->projectRoot, 20);
-        if ($statusRes['exitCode'] !== 0) {
-            throw new \RuntimeException('Unable to inspect git working tree status.');
+        // Only this tag, and never over an existing one: git refuses a tag that was moved.
+        $ref = 'refs/tags/' . $targetTag;
+        $this->git(['fetch', '--no-tags', $this->updateRemote, $ref . ':' . $ref], 'Failed to fetch the release tag.', 90);
+        $fetched = $this->git(['rev-parse', '--verify', $ref . '^{commit}'], 'Failed to resolve the release tag.');
+        if ($fetched !== $commit) {
+            throw new \RuntimeException('Tag ' . $targetTag . ' points to ' . $fetched . ', but ' . $commit . ' was approved.');
         }
 
-        if (trim($statusRes['stdout']) !== '') {
-            throw new \RuntimeException('Git working tree is not clean; refusing to apply update.');
-        }
+        $this->undo = function () use ($before): void {
+            // The working tree was clean, so there are only changes of the update.
+            $this->git(['reset', '--hard', ...($before['updateBranchHead'] !== null && $this->currentBranch() === $this->updateBranch ? [$before['updateBranchHead']] : [])], 'Rollback failed while resetting git HEAD.', 60);
+            $this->git(['checkout', ...($before['branch'] !== null ? [$before['branch']] : ['--detach', $before['head']])], 'Rollback failed while checking out the previous branch.', 60);
+            if ($this->git(['rev-parse', 'HEAD'], 'Rollback check failed.') !== $before['head']
+                || $this->git(['status', '--porcelain', '--untracked-files=no'], 'Rollback check failed.') !== '') {
+                throw new \RuntimeException('The rollback did not restore commit ' . $before['head'] . '.');
+            }
+        };
 
-        $this->runCommandOrThrow(['git', 'fetch', '--tags', $this->updateRemote], 90, 'Failed to fetch tags from remote.');
-        $this->runCommandOrThrow(['git', 'checkout', $this->updateBranch], 60, 'Failed to checkout update branch.');
-        $this->runCommandOrThrow(['git', 'merge', '--ff-only', $targetTag], 60, 'Failed to fast-forward merge target tag.');
+        $this->git(['checkout', $this->updateBranch], 'Failed to checkout update branch.', 60);
+        $this->git(['merge', '--ff-only', $commit], 'Failed to fast-forward to the approved commit.', 60);
+        if ($this->git(['rev-parse', 'HEAD'], 'Unable to resolve git HEAD after the update.') !== $commit) {
+            throw new \RuntimeException('Branch ' . $this->updateBranch . ' has commits that are not part of the release.');
+        }
     }
 
-    private function applyViaZip(string $targetTag): void
+    private function currentBranch(): string
+    {
+        return $this->git(['branch', '--show-current'], 'Unable to resolve the current git branch.');
+    }
+
+    /**
+     * Prepares and checks the new code next to the old one, then exchanges them.
+     */
+    private function applyViaZip(string $version, string $commit, string $snapshotPath): void
     {
         if (!class_exists(ZipArchive::class)) {
             throw new \RuntimeException('ZipArchive extension is required for zip fallback updates.');
         }
 
-        $zipPath = tempnam(sys_get_temp_dir(), 'fcc-update-');
-        if ($zipPath === false) {
-            throw new \RuntimeException('Unable to allocate temporary file for release zip.');
+        // Inside the project, because entries can only be renamed within one file system.
+        $this->workDir = $this->projectRoot . '/' . self::WORK_PREFIX . bin2hex(random_bytes(6));
+        foreach (['', '/new', '/old'] as $directory) {
+            if (!mkdir($this->workDir . $directory, 0700)) {
+                throw new \RuntimeException('Unable to create the update directory.');
+            }
         }
 
-        $tempExtractRoot = sys_get_temp_dir() . '/fcc-update-extract-' . bin2hex(random_bytes(6));
-        mkdir($tempExtractRoot, 0775, true);
-
-        try {
-            $this->downloadReleaseZip($targetTag, $zipPath);
-
-            $zip = new ZipArchive();
-            $opened = $zip->open($zipPath);
-            if ($opened !== true) {
-                throw new \RuntimeException('Unable to open downloaded release zip.');
-            }
-
-            if (!$zip->extractTo($tempExtractRoot)) {
-                $zip->close();
-                throw new \RuntimeException('Unable to extract release zip archive.');
-            }
-
-            $zip->close();
-
-            $sourceRoot = $this->detectExtractedRoot($tempExtractRoot);
-            $this->replaceCodeFromSource($sourceRoot);
-        } finally {
-            @unlink($zipPath);
-            $this->removeTree($tempExtractRoot);
+        $zipPath = $this->workDir . '/release.zip';
+        $this->downloadReleaseZip($commit, $zipPath);
+        $newRoot = $this->extract($zipPath, $this->workDir . '/new', $commit);
+        $this->checkCode($newRoot);
+        $newVersion = $this->versionComparator->normalize((string) @file_get_contents($newRoot . '/VERSION'));
+        if ($newVersion !== $version) {
+            throw new \RuntimeException('The archive contains version ' . ($newVersion ?? 'unknown') . ', not the approved ' . $version . '.');
         }
+
+        $swap = new CodeSwap($this->projectRoot, $this->isPreserved(...));
+        $manifest = $swap->manifest();
+        $this->undo = function () use ($swap, $manifest, $snapshotPath): void {
+            try {
+                $swap->undo();
+            } catch (\Throwable $e) {
+                $this->logger->error('Moving the old code back failed, using the snapshot.', ['error' => $e->getMessage()]);
+            }
+            if ($swap->manifest() !== $manifest) {
+                $this->restoreCodeSnapshot($snapshotPath);
+            }
+            if ($swap->manifest() !== $manifest) {
+                throw new \RuntimeException('The rollback did not restore all files. Snapshot: ' . $snapshotPath);
+            }
+        };
+        $swap->replace($newRoot, $this->workDir . '/old');
     }
 
-    private function downloadReleaseZip(string $tag, string $destination): void
+    /**
+     * @param string|null $commit GitHub writes the commit into the comment of an archive
+     * @return string The single top-level directory of the archive
+     */
+    private function extract(string $zipPath, string $destination, ?string $commit = null): string
+    {
+        $zip = new ZipArchive();
+        if ($zip->open($zipPath) !== true) {
+            throw new \RuntimeException('Unable to open zip archive ' . $zipPath . '.');
+        }
+
+        try {
+            if ($commit !== null && $zip->getArchiveComment() !== $commit) {
+                throw new \RuntimeException('The archive does not belong to the approved commit ' . $commit . '.');
+            }
+            if (!$zip->extractTo($destination)) {
+                throw new \RuntimeException('Unable to extract zip archive ' . $zipPath . '.');
+            }
+        } finally {
+            $zip->close();
+        }
+
+        return $this->detectExtractedRoot($destination);
+    }
+
+    private function downloadReleaseZip(string $commit, string $destination): void
     {
         if (is_callable($this->zipFetcher)) {
-            ($this->zipFetcher)($this->updateRepo, $tag, $destination, $this->githubToken);
+            ($this->zipFetcher)($this->updateRepo, $commit, $destination, $this->githubToken);
             if (!is_file($destination) || filesize($destination) === 0) {
                 throw new \RuntimeException('Custom zip fetcher did not produce a valid archive file.');
             }
@@ -381,7 +442,7 @@ final class UpdateApplier
         }
 
         $repoPath = implode('/', array_map('rawurlencode', explode('/', $this->updateRepo)));
-        $url = sprintf('https://github.com/%s/archive/refs/tags/%s.zip', $repoPath, rawurlencode($tag));
+        $url = sprintf('https://github.com/%s/archive/%s.zip', $repoPath, $commit);
 
         $ch = curl_init($url);
         if ($ch === false) {
@@ -405,6 +466,8 @@ final class UpdateApplier
         curl_setopt_array($ch, [
             CURLOPT_FILE => $fp,
             CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_PROTOCOLS_STR => 'https',
+            CURLOPT_REDIR_PROTOCOLS_STR => 'https',
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 60,
             CURLOPT_HTTPHEADER => $headers,
@@ -424,24 +487,24 @@ final class UpdateApplier
         }
     }
 
-    private function runPostApplyValidation(): void
+    /** @throws \RuntimeException when essential files are missing or no valid PHP */
+    private function checkCode(string $root): void
     {
-        $criticalFiles = [
-            $this->projectRoot . '/public/index.php',
-            $this->projectRoot . '/src/bootstrap.php',
-            $this->projectRoot . '/src/App.php',
-        ];
-
-        foreach ($criticalFiles as $file) {
-            if (!is_file($file)) {
+        foreach (['/public/index.php', '/src/bootstrap.php', '/src/App.php'] as $file) {
+            if (!is_file($root . $file)) {
                 throw new \RuntimeException('Missing critical file after update: ' . $file);
             }
 
-            $result = $this->commandRunner->run([PHP_BINARY, '-l', $file], $this->projectRoot, 30);
+            $result = $this->commandRunner->run([PHP_BINARY, '-l', $root . $file], $root, 30);
             if ($result['exitCode'] !== 0) {
                 throw new \RuntimeException('PHP lint failed for ' . $file . ': ' . trim($result['stderr'] . ' ' . $result['stdout']));
             }
         }
+    }
+
+    private function runPostApplyValidation(): void
+    {
+        $this->checkCode($this->projectRoot);
 
         $testCommand = [PHP_BINARY, $this->projectRoot . '/tests/run.php'];
         $testRes = $this->commandRunner->run($testCommand, $this->projectRoot, 300);
@@ -451,58 +514,18 @@ final class UpdateApplier
     }
 
     /**
-     * @param array{isRepository: bool, head: string|null, branch: string|null} $gitMeta
-     * @param array<string, mixed> $backupMeta
+     * Second way back, if the old code cannot be moved to where it was.
      */
-    private function rollback(?string $transport, array $gitMeta, array $backupMeta): void
-    {
-        if ($transport === 'git' && $gitMeta['isRepository'] && is_string($gitMeta['head']) && $gitMeta['head'] !== '') {
-            if (is_string($gitMeta['branch']) && $gitMeta['branch'] !== '') {
-                $this->runCommandOrThrow(['git', 'checkout', $gitMeta['branch']], 60, 'Rollback failed while checking out previous branch.');
-            }
-            $this->runCommandOrThrow(['git', 'reset', '--hard', $gitMeta['head']], 60, 'Rollback failed while resetting git HEAD.');
-        }
-
-        if ($transport === 'zip' && isset($backupMeta['codeSnapshotPath']) && is_string($backupMeta['codeSnapshotPath'])) {
-            $this->restoreCodeSnapshot($backupMeta['codeSnapshotPath']);
-        }
-
-        if (isset($backupMeta['dbBackupPath']) && is_string($backupMeta['dbBackupPath']) && is_file($backupMeta['dbBackupPath'])) {
-            $resolvedDbPath = $this->resolvePath($this->dbPath);
-            if (!copy($backupMeta['dbBackupPath'], $resolvedDbPath)) {
-                throw new \RuntimeException('Rollback failed while restoring database backup.');
-            }
-        }
-    }
-
     private function restoreCodeSnapshot(string $snapshotPath): void
     {
-        if (!is_file($snapshotPath)) {
-            throw new \RuntimeException('Code snapshot is missing for rollback.');
+        foreach (['/snapshot', '/broken'] as $directory) {
+            if (!mkdir($this->workDir . $directory, 0700)) {
+                throw new \RuntimeException('Unable to create the rollback directory. Snapshot: ' . $snapshotPath);
+            }
         }
 
-        $extractRoot = sys_get_temp_dir() . '/fcc-rollback-' . bin2hex(random_bytes(6));
-        mkdir($extractRoot, 0775, true);
-
-        try {
-            $zip = new ZipArchive();
-            $opened = $zip->open($snapshotPath);
-            if ($opened !== true) {
-                throw new \RuntimeException('Unable to open rollback snapshot zip.');
-            }
-
-            if (!$zip->extractTo($extractRoot)) {
-                $zip->close();
-                throw new \RuntimeException('Unable to extract rollback snapshot zip.');
-            }
-
-            $zip->close();
-
-            $sourceRoot = $this->detectExtractedRoot($extractRoot);
-            $this->replaceCodeFromSource($sourceRoot);
-        } finally {
-            $this->removeTree($extractRoot);
-        }
+        $source = $this->extract($snapshotPath, $this->workDir . '/snapshot');
+        (new CodeSwap($this->projectRoot, $this->isPreserved(...)))->replace($source, $this->workDir . '/broken');
     }
 
     private function createCodeSnapshot(string $destinationPath): void
@@ -528,7 +551,7 @@ final class UpdateApplier
                 continue;
             }
 
-            if ($this->isExcludedTopLevelPath($relative)) {
+            if ($this->isPreserved(explode('/', str_replace('\\', '/', $relative))[0])) {
                 continue;
             }
 
@@ -541,7 +564,9 @@ final class UpdateApplier
             $zip->addFile($path, $zipPath);
         }
 
-        $zip->close();
+        if (!$zip->close()) {
+            throw new \RuntimeException('Unable to write code snapshot archive.');
+        }
     }
 
     private function detectExtractedRoot(string $extractRoot): string
@@ -558,92 +583,15 @@ final class UpdateApplier
         return $entries[0];
     }
 
-    private function replaceCodeFromSource(string $sourceRoot): void
+    /** Data, configuration and the update itself stay where they are. */
+    private function isPreserved(string $topLevelName): bool
     {
-        $this->clearProjectRootExceptPreserved();
+        $dbPath = $this->resolvePath($this->dbPath);
+        $root = $this->projectRoot . '/';
 
-        $iterator = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($sourceRoot, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST
-        );
-
-        foreach ($iterator as $item) {
-            $sourcePath = $item->getPathname();
-            $relative = ltrim(substr($sourcePath, strlen($sourceRoot)), DIRECTORY_SEPARATOR);
-            if ($relative === '') {
-                continue;
-            }
-
-            if ($this->isExcludedTopLevelPath($relative)) {
-                continue;
-            }
-
-            $destinationPath = $this->projectRoot . '/' . str_replace(DIRECTORY_SEPARATOR, '/', $relative);
-
-            if ($item->isDir()) {
-                if (!is_dir($destinationPath)) {
-                    mkdir($destinationPath, 0775, true);
-                }
-                continue;
-            }
-
-            $parent = dirname($destinationPath);
-            if (!is_dir($parent)) {
-                mkdir($parent, 0775, true);
-            }
-
-            if (!copy($sourcePath, $destinationPath)) {
-                throw new \RuntimeException('Failed to copy file during update apply: ' . $relative);
-            }
-        }
-    }
-
-    private function clearProjectRootExceptPreserved(): void
-    {
-        $iterator = new FilesystemIterator($this->projectRoot, FilesystemIterator::SKIP_DOTS);
-        foreach ($iterator as $item) {
-            $name = $item->getFilename();
-            if (in_array($name, ['.git', 'storage', '.env'], true)) {
-                continue;
-            }
-
-            $this->removeTree($item->getPathname());
-        }
-    }
-
-    private function removeTree(string $path): void
-    {
-        if (!file_exists($path)) {
-            return;
-        }
-
-        if (is_file($path) || is_link($path)) {
-            @unlink($path);
-            return;
-        }
-
-        $iterator = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::CHILD_FIRST
-        );
-
-        foreach ($iterator as $item) {
-            if ($item->isDir()) {
-                @rmdir($item->getPathname());
-            } else {
-                @unlink($item->getPathname());
-            }
-        }
-
-        @rmdir($path);
-    }
-
-    private function isExcludedTopLevelPath(string $relativePath): bool
-    {
-        $normalized = str_replace('\\', '/', $relativePath);
-        $topLevel = explode('/', $normalized)[0] ?? $normalized;
-
-        return in_array($topLevel, ['.git', 'storage', '.env'], true);
+        return in_array($topLevelName, ['.git', 'storage', '.env', '.env.local'], true)
+            || str_starts_with($topLevelName, self::WORK_PREFIX)
+            || (str_starts_with($dbPath, $root) && $topLevelName === explode('/', substr($dbPath, strlen($root)))[0]);
     }
 
     private function readInstalledVersion(): string
@@ -678,17 +626,16 @@ final class UpdateApplier
     }
 
     /**
-     * @param array<int, string> $command
+     * @param array<int, string> $arguments
      */
-    private function runCommandOrThrow(array $command, int $timeoutSec, string $errorPrefix): void
+    private function git(array $arguments, string $errorPrefix, int $timeoutSec = 20): string
     {
-        $result = $this->commandRunner->run($command, $this->projectRoot, $timeoutSec);
-        if ($result['exitCode'] === 0) {
-            return;
+        $result = $this->commandRunner->run(['git', ...$arguments], $this->projectRoot, $timeoutSec);
+        if ($result['exitCode'] !== 0) {
+            throw new \RuntimeException($errorPrefix . ' ' . trim($result['stderr'] . "\n" . $result['stdout']));
         }
 
-        $detail = trim($result['stderr'] . "\n" . $result['stdout']);
-        throw new \RuntimeException($errorPrefix . ' ' . $detail);
+        return trim($result['stdout']);
     }
 
     /**

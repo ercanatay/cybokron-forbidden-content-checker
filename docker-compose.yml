@@ -3,15 +3,16 @@ services:
     build: .
     container_name: cybokron-forbidden-content-checker
     ports:
-      - "8080:80"
+      # Reachable from this machine only; put a TLS reverse proxy in front of it.
+      - "127.0.0.1:8080:80"
     environment:
       FCC_APP_ENV: production
       FCC_APP_DEBUG: "0"
-      FCC_APP_SECRET: "change-me"
+      FCC_APP_SECRET: "${FCC_APP_SECRET:?Set a long random FCC_APP_SECRET}"
       FCC_DEFAULT_LOCALE: en-US
       FCC_DB_PATH: /var/www/html/storage/checker.sqlite
       FCC_LOG_FILE: /var/www/html/storage/logs/app.log
-      FCC_ADMIN_EMAIL: admin@example.com
-      FCC_ADMIN_PASSWORD: admin123!ChangeNow
+      FCC_ADMIN_EMAIL: "${FCC_ADMIN_EMAIL:-admin@example.com}"
+      FCC_ADMIN_PASSWORD: "${FCC_ADMIN_PASSWORD:?Set FCC_ADMIN_PASSWORD (at least 12 characters)}"
     volumes:
       - ./storage:/var/www/html/storage

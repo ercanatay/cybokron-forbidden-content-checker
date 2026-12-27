@@ -8,19 +8,27 @@ final class TotpService
 {
     public function verify(string $secret, string $code, int $window = 1): bool
     {
+        return $this->matchingSlice($secret, $code, $window) !== null;
+    }
+
+    /**
+     * @return int|null Time step the code belongs to; null when the code is wrong
+     */
+    public function matchingSlice(string $secret, string $code, int $window = 1): ?int
+    {
         $code = preg_replace('/\s+/', '', $code);
-        if (!is_string($code) || !preg_match('/^[0-9]{6}$/', $code)) {
-            return false;
+        if (!is_string($code) || !preg_match('/^[0-9]{6}$/D', $code)) {
+            return null;
         }
 
         $timeSlice = (int) floor(time() / 30);
         for ($offset = -$window; $offset <= $window; $offset++) {
             if (hash_equals($this->at($secret, $timeSlice + $offset), $code)) {
-                return true;
+                return $timeSlice + $offset;
             }
         }
 
-        return false;
+        return null;
     }
 
     public function at(string $secret, int $timeSlice): string

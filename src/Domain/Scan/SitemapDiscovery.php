@@ -5,19 +5,24 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Domain\Scan;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
-use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
+use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
 
 final class SitemapDiscovery
 {
     private const MAX_URLS = 500;
     private const MAX_DEPTH = 2;
-    private const MAX_REDIRECTS = 5;
+    private const MAX_SECONDS = 45;
+
+    private int $requestsLeft = 0;
+    private float $deadline = 0.0;
+    private string $site = '';
 
     public function __construct(
-        private readonly SsrfGuard $ssrfGuard,
+        private readonly SafeHttpClient $httpClient,
         private readonly UrlNormalizer $urlNormalizer,
         private readonly Logger $logger,
-        private readonly int $timeout = 15
+        private readonly int $maxBytes = 10 * 1024 * 1024,
+        private readonly int $maxRequests = 50
     ) {
     }
 
@@ -39,6 +44,9 @@ final class SitemapDiscovery
         $sitemapUrl = rtrim($baseUrl, '/') . '/sitemap.xml';
         $urls = [];
         $errors = [];
+        $this->requestsLeft = $this->maxRequests;
+        $this->deadline = microtime(true) + self::MAX_SECONDS;
+        $this->site = (string) parse_url($baseUrl, PHP_URL_HOST);
 
         $this->crawlSitemap($sitemapUrl, $urls, $errors, 0);
 
@@ -47,23 +55,16 @@ final class SitemapDiscovery
             $urls = array_slice($urls, 0, self::MAX_URLS);
         }
 
-        return ['urls' => $urls, 'errors' => $errors];
+        return ['urls' => $urls, 'errors' => array_values($errors)];
     }
 
     /**
      * @param array<int, string> $urls
-     * @param array<int, string> $errors
+     * @param array<int|string, string> $errors
      */
     private function crawlSitemap(string $url, array &$urls, array &$errors, int $depth): void
     {
-        if ($depth > self::MAX_DEPTH) {
-            return;
-        }
-
-        if (count($urls) >= self::MAX_URLS) {
-            return;
-        }
-
+        $this->requestsLeft--;
         $response = $this->fetchUrl($url);
         if ($response === null) {
             $errors[] = 'Failed to fetch: ' . $url;
@@ -91,12 +92,19 @@ final class SitemapDiscovery
         if ($sitemaps !== false && count($sitemaps) > 0) {
             foreach ($sitemaps as $loc) {
                 $childUrl = trim((string) $loc);
-                if ($childUrl !== '') {
-                    $this->crawlSitemap($childUrl, $urls, $errors, $depth + 1);
-                }
-                if (count($urls) >= self::MAX_URLS) {
+                if (count($urls) >= self::MAX_URLS || $depth >= self::MAX_DEPTH) {
                     return;
                 }
+                if ($this->requestsLeft <= 0 || microtime(true) >= $this->deadline) {
+                    $errors['limit'] = 'Not all sitemaps were read: the limit of ' . $this->maxRequests . ' requests or ' . self::MAX_SECONDS . ' seconds was reached.';
+                    return;
+                }
+                // The index decides where requests go, so it may only name its own site.
+                if (!DomainPolicy::isSameSite((string) parse_url($childUrl, PHP_URL_HOST), $this->site, true)) {
+                    $errors['site'] = 'Sitemaps on other sites were skipped.';
+                    continue;
+                }
+                $this->crawlSitemap($childUrl, $urls, $errors, $depth + 1);
             }
             return;
         }
@@ -118,44 +126,14 @@ final class SitemapDiscovery
         }
     }
 
-    private function fetchUrl(string $url, int $redirects = 0): ?string
+    private function fetchUrl(string $url): ?string
     {
-        try {
-            $resolved = $this->ssrfGuard->validateAndResolve($url);
-        } catch (\Throwable $e) {
-            $this->logger->warning('SitemapDiscovery SSRF blocked: ' . $e->getMessage());
-            return null;
+        // WordPress core redirects /sitemap.xml to /wp-sitemap.xml; the client follows and checks.
+        $response = $this->httpClient->get($url, $this->maxBytes, 'CybokronForbiddenContentChecker/3.2 SitemapDiscovery');
+        if ($response['error'] !== null) {
+            $this->logger->warning('Sitemap could not be read.', ['url' => $url, 'error' => $response['error']]);
         }
 
-        $ch = curl_init();
-        curl_setopt_array($ch, [
-            CURLOPT_URL => $url,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false, // Followed below so every hop passes the SSRF guard
-            CURLOPT_ENCODING => '',
-            CURLOPT_TIMEOUT => $this->timeout,
-            CURLOPT_CONNECTTIMEOUT => min(8, $this->timeout),
-            CURLOPT_USERAGENT => 'CybokronForbiddenContentChecker/3.2 SitemapDiscovery',
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_RESOLVE => [sprintf('%s:%d:%s', $resolved['host'], $resolved['port'], $resolved['ip'])],
-        ]);
-
-        $body = curl_exec($ch);
-        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $location = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-        $errno = curl_errno($ch);
-        curl_close($ch);
-
-        // WordPress core redirects /sitemap.xml to /wp-sitemap.xml.
-        if ($errno === 0 && $status >= 300 && $status < 400 && $location !== '' && $redirects < self::MAX_REDIRECTS) {
-            return $this->fetchUrl($location, $redirects + 1);
-        }
-
-        if ($body === false || $errno !== 0 || $status < 200 || $status >= 300) {
-            return null;
-        }
-
-        return (string) $body;
+        return $response['success'] && $response['status_code'] >= 200 && $response['status_code'] < 300 ? $response['body'] : null;
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -12,19 +13,23 @@ final class UpdateController extends ApiController
 {
     public function status(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer']);
+        $user = $this->requireAuth($request, ['admin', 'analyst', 'viewer'], TokenScope::SCAN_READ);
         if (!$user) {
             return;
         }
 
-        Response::envelopeSuccess([
-            'update' => $this->app->updates()->status(),
-        ]);
+        $update = $this->app->updates()->status();
+        if (!in_array('admin', $user['roles'], true) || !TokenScope::permits($user, TokenScope::ADMIN_WRITE)) {
+            // Command output, file paths and accounts.
+            unset($update['lastError'], $update['rollbackMeta'], $update['approvedBy']);
+        }
+
+        Response::envelopeSuccess(['update' => $update]);
     }
 
     public function check(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::ADMIN_WRITE);
         if (!$user) {
             return;
         }
@@ -54,7 +59,7 @@ final class UpdateController extends ApiController
 
     public function approve(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::NONE);
         if (!$user) {
             return;
         }
@@ -65,7 +70,7 @@ final class UpdateController extends ApiController
         }
 
         $payload = $request->json();
-        $version = trim((string) ($payload['version'] ?? ''));
+        $version = trim(Utils::text($payload['version'] ?? ''));
         if ($version === '') {
             Response::envelopeError(
                 'validation_error',
@@ -79,7 +84,8 @@ final class UpdateController extends ApiController
         }
 
         try {
-            $state = $this->app->updates()->approveUpdate($version, (int) $user['id']);
+            $commit = is_string($payload['commit'] ?? null) ? $payload['commit'] : null;
+            $state = $this->app->updates()->approveUpdate($version, (int) $user['id'], $commit);
             Response::envelopeSuccess(['update' => $state]);
         } catch (\Throwable $e) {
             Response::envelopeError(
@@ -95,7 +101,7 @@ final class UpdateController extends ApiController
 
     public function revokeApproval(Request $request): void
     {
-        $user = $this->requireAuth($request, ['admin']);
+        $user = $this->requireAuth($request, ['admin'], TokenScope::NONE);
         if (!$user) {
             return;
         }
@@ -106,7 +112,7 @@ final class UpdateController extends ApiController
         }
 
         $payload = $request->json();
-        $versionRaw = trim((string) ($payload['version'] ?? ''));
+        $versionRaw = trim(Utils::text($payload['version'] ?? ''));
         $version = $versionRaw === '' ? null : $versionRaw;
 
         try {

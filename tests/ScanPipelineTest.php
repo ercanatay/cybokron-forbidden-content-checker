@@ -6,6 +6,9 @@ namespace ForbiddenChecker\Tests;
 
 use ForbiddenChecker\App;
 use ForbiddenChecker\Config;
+use ForbiddenChecker\Domain\Scan\DomainPolicy;
+use ForbiddenChecker\Domain\Scan\LimitExceededException;
+use ForbiddenChecker\Domain\Scan\SuppressionService;
 
 /**
  * Runs the real scan, schedule, sitemap and webhook code against a local fixture site.
@@ -29,11 +32,18 @@ final class ScanPipelineTest extends TestCase
         $this->testPageTargets();
         $this->testBlockedSiteIsNotReportedClean();
         $this->testInvalidRegexIsRejected();
+        $this->testRegexLimitIsNoCleanResult();
+        $this->testSuppressedMatchesAreKept();
         $this->testCancellationAndRecovery();
+        $this->testOversizedAnswerEndsTheJob();
+        $this->testJobIsGivenUpAfterRepeatedInterruptions();
         $this->testSyncJobsAreNotQueued();
         $this->testSchedules();
         $this->testCircuitBreakerUsesUtc();
+        $this->testDomainPolicyCoversEveryRequest();
         $this->testSitemapRedirect();
+        $this->testSitemapRequestsAreLimited();
+        $this->testScanLimits();
         $this->testWebhook();
         $this->testPrivateNetworkIsBlocked();
     }
@@ -91,6 +101,43 @@ final class ScanPipelineTest extends TestCase
         $this->assertThrows(fn () => $this->scan(['keywords' => ['cas(ino'], 'keywordMode' => 'regex']), 'Invalid regular expression: cas(ino');
     }
 
+    private function testRegexLimitIsNoCleanResult(): void
+    {
+        file_put_contents($this->tmpDir() . '/long-title', '1');
+        $regex = ['keywords' => ['(a+)+b|casino'], 'keywordMode' => 'regex'];
+        $scan = $this->scan($regex);
+        $rows = $this->app->scan()->getScanResults((int) $scan['id']);
+        $this->assertSame(['partial', 'regex_runtime_error'], [$scan['status'], $rows[0]['error_code']], 'A text that could not be checked is not clean.');
+
+        // A rule that cannot be checked must not hide anything, and is reported.
+        $this->app->pdo()->exec("INSERT INTO suppression_rules (id, name, pattern, is_active, created_by, created_at) VALUES (1, 'complex', '(a+)+b|zzz', 1, 1, '')");
+        $scan = $this->scan(['keywords' => ['casino']]);
+        $this->assertSame([1, 0], [(int) $scan['match_count'], (int) $scan['suppressed_count']]);
+        $this->assertTrue(str_contains((string) file_get_contents($this->app->config()['log_file']), 'A suppression rule could not be checked.'));
+        $this->app->pdo()->exec('DELETE FROM suppression_rules');
+        unlink($this->tmpDir() . '/long-title');
+    }
+
+    private function testSuppressedMatchesAreKept(): void
+    {
+        $this->app->pdo()->exec("INSERT INTO suppression_rules (id, name, pattern, scope_domain, is_active, created_by, created_at) VALUES
+            (1, 'item 1', 'item 1\$', 'http://127.0.0.1/', 1, 1, ''), (2, 'other site', 'item', 'other.example', 1, 1, '')");
+        $scan = $this->scan(['keywords' => ['item']]);
+        $this->assertSame([4, 1], [(int) $scan['match_count'], (int) $scan['suppressed_count']], 'The summary must tell how many matches were hidden.');
+
+        $visible = $this->app->scan()->getScanResults((int) $scan['id']);
+        $this->assertSame([4, 1], [count($visible), (int) $visible[0]['suppressed_matches']]);
+        $this->assertSame([1], array_values(array_filter(array_column($this->app->scan()->getScanResults((int) $scan['id'], true), 'is_suppressed'))), 'The hidden match itself must be stored.');
+        $this->app->pdo()->exec('DELETE FROM suppression_rules');
+
+        foreach (['.', '.*', 'a*', '\w', 'https?://', '^http', '/', 'e|\d'] as $pattern) {
+            $this->assertTrue(SuppressionService::isTooBroad($pattern), $pattern);
+        }
+        foreach (['casino', 'example\.com', '^Casino Royale', '/blog/\d+'] as $pattern) {
+            $this->assertSame(false, SuppressionService::isTooBroad($pattern), $pattern);
+        }
+    }
+
     private function testCancellationAndRecovery(): void
     {
         $scans = $this->app->scan();
@@ -120,6 +167,50 @@ final class ScanPipelineTest extends TestCase
         $done = $scans->processScanJob((int) $job['id']);
         $this->assertSame('cancelled', $done['status'], 'A cancelled running job must stay cancelled.');
         $this->assertSame(1, (int) $done['completed_count'] + (int) $done['partial_count'], 'Remaining targets should be skipped.');
+    }
+
+    /** 160 MB behind a small compressed answer; the worker has less memory than that. */
+    private function testOversizedAnswerEndsTheJob(): void
+    {
+        $scans = $this->app->scan();
+        $large = (int) $scans->createScanJob(1, ['targets' => [$this->site . '/bomb'], 'keywords' => ['item']])['id'];
+        $normal = (int) $scans->createScanJob(1, ['targets' => [$this->site], 'keywords' => ['item']])['id'];
+        foreach ([$large, $normal] as $id) {
+            $process = proc_open(
+                [PHP_BINARY, '-d', 'memory_limit=64M', dirname(__DIR__) . '/bin/worker.php', '--once'],
+                [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
+                $pipes,
+                null,
+                ['FCC_DB_PATH' => $this->tmpDir() . '/pipeline-open/storage/checker.sqlite', 'FCC_LOG_FILE' => $this->tmpDir() . '/bomb.log', 'FCC_ALLOW_PRIVATE_NETWORK' => '1', 'FCC_MAX_RETRIES' => '0'] + getenv()
+            );
+            $this->assertSame(0, proc_close($process), 'The worker must survive.');
+            $this->assertTrue(in_array($scans->getScanJob($id)['status'], ['completed', 'failed', 'partial'], true), 'The job must end.');
+        }
+        $this->assertTrue(str_contains((string) $scans->getScanResults($large)[0]['error_message'], 'RESPONSE_TOO_LARGE'));
+        $this->assertSame('completed', $scans->getScanJob($normal)['status']);
+        $this->resetCircuit();
+    }
+
+    private function testJobIsGivenUpAfterRepeatedInterruptions(): void
+    {
+        $queue = $this->app->queue();
+        $pdo = $this->app->pdo();
+        $id = (int) $this->app->scan()->createScanJob(1, ['targets' => [$this->site, $this->site . '/b', $this->site . '/c'], 'keywords' => ['item']])['id'];
+
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $this->assertSame($id, (int) ($queue->claimNext('w')['id'] ?? 0), 'Attempt ' . $attempt);
+            $pdo->exec("UPDATE scan_jobs SET updated_at = datetime('now', '-1 hour') WHERE id = $id");
+            if ($attempt === 3) {
+                $pdo->exec("INSERT INTO scan_results (scan_job_id, target, status, fetch_details_json, created_at) VALUES ($id, 'first', 'completed', '[]', datetime('now'))");
+            }
+            $this->assertSame($attempt < 3 ? 1 : 0, $queue->recoverStaleJobs());
+        }
+
+        $this->assertSame(null, $queue->claimNext('w'), 'A job must not be tried forever.');
+        $job = $this->app->scan()->getScanJob($id);
+        $this->assertSame(['failed', 1, 2], [$job['status'], (int) $job['completed_count'], (int) $job['failed_count']]);
+        $last = $this->app->scan()->getScanResults($id)[1];
+        $this->assertSame(['worker_interrupted', $this->site . '/b'], [$last['error_code'], $last['target']], 'The result names the target that failed.');
     }
 
     private function testSyncJobsAreNotQueued(): void
@@ -161,11 +252,118 @@ final class ScanPipelineTest extends TestCase
         $this->assertSame('cancelled', $status, 'An open circuit should block regardless of the PHP time zone.');
     }
 
+    /** "localhost" is the forbidden site; it is the same server under another name. */
+    private function testDomainPolicyCoversEveryRequest(): void
+    {
+        $pdo = $this->app->pdo();
+        $forbidden = str_replace('127.0.0.1', 'localhost', $this->site);
+        $visited = function (): bool {
+            $log = $this->tmpDir() . '/hosts';
+            $hosts = is_file($log) ? (string) file_get_contents($log) : '';
+            @unlink($log);
+            return str_contains($hosts, 'localhost');
+        };
+        $visited();
+        file_put_contents($this->tmpDir() . '/elsewhere', $forbidden);
+
+        // rel=next must stay on the site, with or without a policy.
+        $this->scan(['targets' => [$this->site . '/'], 'keywords' => ['paged'], 'maxPages' => 3]);
+        $this->assertSame(false, $visited(), 'The next page of a site is not on another site.');
+
+        foreach ([['deny', 'localhost'], ['allow', $this->site]] as [$type, $entry]) {
+            $pdo->prepare("INSERT INTO domain_policies (list_type, domain, created_by, created_at) VALUES (?, ?, 1, datetime('now'))")->execute([$type, $entry]);
+
+            $scan = $this->scan(['targets' => [$this->site . '/elsewhere'], 'keywords' => ['item']]);
+            $this->assertTrue(str_contains((string) $this->app->scan()->getScanResults((int) $scan['id'])[0]['error_message'], 'POLICY_BLOCK'));
+            $this->resetCircuit();
+            foreach (['localhost', 'LOCALHOST.', 'sub.localhost'] as $host) {
+                $scan = $this->scan(['targets' => [str_replace('localhost', $host, $forbidden)], 'keywords' => ['item']]);
+                $this->assertSame('cancelled', $scan['status'], $type . ' list: ' . $host);
+            }
+            $this->assertSame([], $this->app->sitemapDiscovery()->discover($forbidden)['urls']);
+            $this->assertSame([], $this->app->sitemapDiscovery()->discover($this->site . '/sitemaps-elsewhere')['urls']);
+
+            $this->assertSame(false, $visited(), $type . ' list: the forbidden site must not be requested.');
+            $this->assertSame('completed', $this->scan(['keywords' => ['item']])['status'], 'Other sites stay available.');
+            $visited();
+            $pdo->exec('DELETE FROM domain_policies');
+        }
+        unlink($this->tmpDir() . '/elsewhere');
+
+        $policy = static function (array $rows) use ($pdo): DomainPolicy {
+            $pdo->exec('DELETE FROM domain_policies');
+            foreach ($rows as [$type, $domain]) {
+                $pdo->prepare("INSERT INTO domain_policies (list_type, domain, created_by, created_at) VALUES (?, ?, 1, datetime('now'))")->execute([$type, $domain]);
+            }
+            return new DomainPolicy($pdo);
+        };
+        $deny = $policy([['deny', 'https://Müller.example/'], ['deny', '127.0.0.1']]);
+        foreach (['xn--mller-kva.example', 'a.müller.example', '2130706433'] as $host) {
+            $this->assertSame(false, $deny->isAllowed($host), $host);
+        }
+        $this->assertTrue($deny->isAllowed('notxn--mller-kva.example'));
+        $allow = $policy([['allow', 'example.com'], ['allow', '*.broken']]);
+        $this->assertSame([true, true, false, false], array_map($allow->isAllowed(...), ['example.com', 'www.example.com', 'evil.example.com', 'example.org']));
+        $this->assertSame(false, $policy([['allow', '*.broken']])->isAllowed('example.com'), 'A broken entry must not open the list.');
+        $pdo->exec('DELETE FROM domain_policies');
+    }
+
     private function testSitemapRedirect(): void
     {
         $result = $this->app->sitemapDiscovery()->discover($this->site);
         $this->assertSame([], $result['errors']);
         $this->assertSame(['https://example.com/a', 'https://example.com/b'], $result['urls']);
+    }
+
+    private function testSitemapRequestsAreLimited(): void
+    {
+        $log = $this->tmpDir() . '/hosts';
+        file_put_contents($this->tmpDir() . '/sitemap-index', '1');
+
+        @unlink($log);
+        $result = $this->app->sitemapDiscovery()->discover($this->site);
+        $this->assertSame(50, count(file($log) ?: []), 'An index with 1000 entries must not cause 1000 requests.');
+        $this->assertTrue(count($result['errors']) <= 52);
+        $this->assertTrue(str_contains(implode(' ', $result['errors']), 'the limit of 50 requests'));
+        $this->assertTrue(!str_contains((string) file_get_contents($log), 'localhost'), 'Sitemaps of other sites are not read.');
+        $this->assertTrue(in_array('Sitemaps on other sites were skipped.', $result['errors'], true));
+
+        unlink($this->tmpDir() . '/sitemap-index');
+        $this->assertTrue(DomainPolicy::isSameSite('maps.example.com', 'www.example.com', true) && !DomainPolicy::isSameSite('notexample.com', 'example.com', true));
+    }
+
+    private function testScanLimits(): void
+    {
+        $scans = $this->app->scan();
+        $targets = static fn (int $count): array => array_map(static fn (int $i): string => "t$i.example", range(1, $count));
+        $keywords = static fn (int $count): array => array_map(static fn (int $i): string => "k$i", range(1, $count));
+        $limit = function (callable $callback): ?string {
+            try {
+                $callback();
+            } catch (LimitExceededException $e) {
+                return $e->field;
+            }
+            return null;
+        };
+        $create = fn (array $payload, bool $interactive = false): ?string => $limit(fn () => $scans->createScanJob(1, $payload + ['sync' => true], $interactive));
+
+        $jobs = (int) $this->app->pdo()->query('SELECT COUNT(*) FROM scan_jobs')->fetchColumn();
+        $this->assertSame('targets', $create(['targets' => $targets(1001), 'keywords' => ['x']]));
+        $this->assertSame('keywords', $create(['targets' => ['a.example'], 'keywords' => $keywords(101)]));
+        $this->assertSame('checks', $create(['targets' => $targets(1000), 'keywords' => $keywords(11)]));
+        $this->assertSame('syncChecks', $create(['targets' => $targets(51), 'keywords' => ['x']], true));
+        $this->assertSame('targetLength', $create(['targets' => ['a.example/' . str_repeat('x', 3000)], 'keywords' => ['x']]));
+        $this->assertSame('keywordLength', $create(['targets' => ['a.example'], 'keywords' => [str_repeat('x', 501)]]));
+        $this->assertSame('targets', $limit(fn () => $this->app->schedules()->createSchedule(1, ['name' => 'n', 'targets' => $targets(1001), 'keywords' => ['x'], 'cron' => 'daily'])));
+        $this->assertSame($jobs, (int) $this->app->pdo()->query('SELECT COUNT(*) FROM scan_jobs')->fetchColumn(), 'A refused scan leaves no job.');
+        $this->assertSame(null, $create(['targets' => $targets(1000), 'keywords' => $keywords(10)]), 'The limits themselves are allowed.');
+
+        $queue = fn (): ?string => $limit(fn () => $scans->createScanJob(1, ['targets' => ['a.example'], 'keywords' => ['x']]));
+        for ($i = 0; $i < 100; $i++) {
+            $this->assertSame(null, $queue());
+        }
+        $this->assertSame('queuedScans', $queue());
+        $this->app->pdo()->exec("DELETE FROM scan_jobs WHERE status IN ('queued', 'pending')");
     }
 
     private function testWebhook(): void
@@ -233,12 +431,35 @@ final class ScanPipelineTest extends TestCase
         return <<<PHP
         <?php
         \$path = parse_url(\$_SERVER['REQUEST_URI'], PHP_URL_PATH);
+        file_put_contents($dir . '/hosts', \$_SERVER['HTTP_HOST'] . "\n", FILE_APPEND);
+        \$elsewhere = is_file($dir . '/elsewhere') ? file_get_contents($dir . '/elsewhere') : '';
+        if (\$elsewhere !== '' && \$path === '/elsewhere') { header('Location: ' . \$elsewhere . '/', true, 302); return; }
+        if (\$elsewhere !== '' && \$path === '/' && (\$_GET['s'] ?? '') === 'paged') { echo '<a rel="next" href="' . \$elsewhere . '/">paged?</a>'; return; }
+        if (\$elsewhere !== '' && \$path === '/sitemap.xml') {
+            echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>' . \$elsewhere . '/wp-sitemap.xml</loc></sitemap></sitemapindex>';
+            return;
+        }
+        if (is_file($dir . '/sitemap-index')) {
+            if (\$path !== '/sitemap.xml') { http_response_code(404); return; }
+            echo '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>http://localhost:' . \$_SERVER['SERVER_PORT'] . '/x.xml</loc></sitemap>';
+            for (\$i = 0; \$i < 1000; \$i++) { echo '<sitemap><loc>http://' . \$_SERVER['HTTP_HOST'] . '/child-' . \$i . '.xml</loc></sitemap>'; }
+            echo '</sitemapindex>';
+            return;
+        }
+        if (is_file($dir . '/long-title') && \$path === '/') { echo '<a href="/x">' . str_repeat('a', 5000) . ' casino</a>'; return; }
         if (is_file($dir . '/blocked')) { http_response_code(403); echo 'Forbidden'; return; }
         if (\$path === '/webhook') { file_put_contents($webhookLog, file_get_contents('php://input')); return; }
         if (\$path === '/sitemap.xml') { header('Location: /wp-sitemap.xml', true, 302); return; }
         if (\$path === '/wp-sitemap.xml') {
             header('Content-Type: application/xml');
             echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/a</loc></url><url><loc>https://example.com/b</loc></url></urlset>';
+            return;
+        }
+        if (\$path === '/bomb') {
+            header('Content-Encoding: gzip');
+            \$zip = deflate_init(ZLIB_ENCODING_GZIP);
+            for (\$i = 0; \$i < 160; \$i++) { echo deflate_add(\$zip, str_repeat('a', 1048576), ZLIB_NO_FLUSH); }
+            echo deflate_add(\$zip, '', ZLIB_FINISH);
             return;
         }
         if (\$path === '/deep/page/') { echo '<a href="offer">Hidden offer</a>'; return; }

@@ -53,13 +53,16 @@ final class Logger
     {
         $timestamp = gmdate('Y-m-d\TH:i:s\Z');
         $line = sprintf(
-            "[%s] %s %s %s\n",
+            '[%s] %s %s %s',
             $timestamp,
             $level,
             $message,
-            $context ? json_encode($context, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : ''
+            $context ? json_encode($context, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) : ''
         );
 
-        file_put_contents($this->file, $line, FILE_APPEND | LOCK_EX);
+        // Messages contain input; a line break in it must not look like an entry of its own.
+        $line = preg_replace_callback('/[\x00-\x1F\x7F]/', static fn (array $match): string => sprintf('\\x%02X', ord($match[0])), $line);
+
+        file_put_contents($this->file, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 }

@@ -212,6 +212,13 @@ CREATE TABLE IF NOT EXISTS rate_limits (
     reset_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS login_attempts (
+    key TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL,
+    last_attempt_at INTEGER NOT NULL,
+    locked_until INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scan_jobs_status ON scan_jobs(status);
 CREATE INDEX IF NOT EXISTS idx_scan_jobs_created_at ON scan_jobs(created_at);
 CREATE INDEX IF NOT EXISTS idx_scan_targets_job_id ON scan_targets(scan_job_id);

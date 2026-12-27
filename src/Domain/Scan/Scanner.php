@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Domain\Scan;
 
-use ForbiddenChecker\Infrastructure\Logging\Logger;
-use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
+use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
 use ForbiddenChecker\Support\Utils;
 use Closure;
 use DOMDocument;
@@ -14,18 +13,26 @@ use DOMXPath;
 
 final class Scanner
 {
+    /** Decoded JSON needs a multiple of its size in memory; a page of search results is small. */
+    private const MAX_REST_BYTES = 1024 * 1024;
+    /** Titles and links come from the scanned site and are stored. */
+    private const MAX_TITLE_LENGTH = 1000;
+    private const MAX_URL_LENGTH = 4000;
+    private const REGEX_ERROR = 'regex_runtime_error';
+
     private ?Closure $heartbeat = null;
+    /** Whether a regular expression gave up on a text since it was last reset */
+    private bool $regexFailed = false;
 
     public function __construct(
         private readonly UrlNormalizer $urlNormalizer,
         private readonly ResultScorer $resultScorer,
         private readonly SuppressionService $suppressionService,
-        private readonly SsrfGuard $ssrfGuard,
-        private readonly Logger $logger,
-        private readonly int $timeout,
+        private readonly SafeHttpClient $httpClient,
         private readonly int $maxRetries,
         private readonly int $maxPages,
-        private readonly int $maxResultsPerKeyword
+        private readonly int $maxResultsPerKeyword,
+        private readonly int $maxResponseBytes = 5 * 1024 * 1024
     ) {
     }
 
@@ -85,6 +92,7 @@ final class Scanner
                 continue;
             }
 
+            $this->regexFailed = false;
             $keywordMatches = $isPage
                 ? $this->scanGeneric($normalized, $keyword, $regexMode, $exactMatch, $maxResults, $fetchDetails, $allErrors)
                 : [];
@@ -103,6 +111,10 @@ final class Scanner
                 $keywordMatches = array_merge($keywordMatches, $homeFallback);
             }
 
+            if ($this->regexFailed) {
+                $allErrors[] = ['code' => self::REGEX_ERROR, 'message' => 'The regular expression is too complex for a text of this site, so matches may be missing: ' . $keyword];
+            }
+
             $unique = [];
             foreach ($keywordMatches as $match) {
                 $signature = strtolower((string) $match['url']) . '|' . strtolower($keyword);
@@ -112,20 +124,19 @@ final class Scanner
         }
 
         $matches = array_values($allMatches);
-        $suppressedCount = 0;
         foreach ($matches as &$match) {
-            $suppressed = $this->suppressionService->isSuppressed((string) $match['title'], (string) $match['url'], (string) parse_url($baseUrl, PHP_URL_HOST));
-            if ($suppressed) {
-                $suppressedCount++;
-            }
-            $match['suppressed'] = $suppressed;
+            $match['suppressed'] = $this->suppressionService->isSuppressed((string) $match['title'], (string) $match['url'], (string) parse_url($baseUrl, PHP_URL_HOST));
+            $match['title'] = mb_substr((string) $match['title'], 0, self::MAX_TITLE_LENGTH, 'UTF-8');
+            $match['url'] = mb_substr((string) $match['url'], 0, self::MAX_URL_LENGTH, 'UTF-8');
         }
         unset($match);
 
-        $effectiveMatches = array_values(array_filter($matches, static fn (array $m): bool => ($m['suppressed'] ?? false) !== true));
+        $effectiveMatches = array_values(array_filter($matches, static fn (array $m): bool => !$m['suppressed']));
 
         $status = 'completed';
-        if (count($allErrors) > 0 && count($effectiveMatches) > 0) {
+        // A regex error says nothing about the site, which has answered.
+        $onlyRegexErrors = array_unique(array_column($allErrors, 'code')) === [self::REGEX_ERROR];
+        if (count($allErrors) > 0 && (count($effectiveMatches) > 0 || $onlyRegexErrors)) {
             $status = 'partial';
         } elseif (count($allErrors) > 0 && count($effectiveMatches) === 0) {
             $status = 'failed';
@@ -136,7 +147,7 @@ final class Scanner
             'target' => $target,
             'base_url' => $baseUrl,
             'matches' => $effectiveMatches,
-            'suppressed_matches' => $suppressedCount,
+            'suppressed_matches' => array_values(array_filter($matches, static fn (array $m): bool => $m['suppressed'])),
             'errors' => $allErrors,
             'fetch_details' => $fetchDetails,
         ];
@@ -216,7 +227,7 @@ final class Scanner
         array &$fetchDetails,
         array &$allErrors
     ): array {
-        $response = $this->fetchWithRetry($url);
+        $response = $this->fetchWithRetry($url, min(self::MAX_REST_BYTES, $this->maxResponseBytes));
         $fetchDetails[] = [
             'url' => $url,
             'status' => $response['status_code'],
@@ -422,7 +433,8 @@ final class Scanner
                 continue;
             }
             $resolved = $this->urlNormalizer->resolveUrl($baseUrl, $value);
-            if ($resolved !== null) {
+            // The next page of a site is on that site. Anything else would let it choose what is scanned.
+            if ($resolved !== null && DomainPolicy::isSameSite((string) parse_url($resolved, PHP_URL_HOST), (string) parse_url($baseUrl, PHP_URL_HOST))) {
                 return $resolved;
             }
         }
@@ -431,188 +443,22 @@ final class Scanner
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array{success: bool, retry: bool, status_code: int, content_type: string|null, body: string, error: string|null}
      */
-    private function fetchWithRetry(string $url): array
+    private function fetchWithRetry(string $url, ?int $maxBytes = null): array
     {
-        $attempts = 0;
-        $lastError = null;
-        $lastResponse = null;
-
-        while ($attempts <= $this->maxRetries) {
+        for ($attempt = 1; ; $attempt++) {
             if ($this->heartbeat !== null) {
                 ($this->heartbeat)();
             }
 
-            // Replaced fetchOnce with fetchWithRedirects to handle redirects manually and securely
-            $response = $this->fetchWithRedirects($url);
-            if ($response['success']) {
-                // If we get a 5xx error, it's not "success" in terms of fetch, but fetchWithRedirects returns success=true for HTTP responses.
-                // fetchRaw sets success=false only for HTTP 500+ or network errors.
-                // Wait, fetchRaw logic: $success = $status > 0 && $status < 500;
-                // So if status is 503, success is false. So we retry.
+            $response = $this->httpClient->get($url, $maxBytes ?? $this->maxResponseBytes);
+            if ($response['success'] || !$response['retry'] || $attempt > $this->maxRetries) {
                 return $response;
             }
 
-            $lastResponse = $response;
-            $lastError = $response['error'];
-            $attempts++;
-
-            if ($attempts <= $this->maxRetries) {
-                $baseDelayMs = (int) pow(2, $attempts) * 150;
-                $jitterMs = random_int(0, 120);
-                usleep(($baseDelayMs + $jitterMs) * 1000);
-            }
+            usleep(((int) pow(2, $attempt) * 150 + random_int(0, 120)) * 1000);
         }
-
-        return $lastResponse ?? [
-            'success' => false,
-            'status_code' => 0,
-            'content_type' => null,
-            'body' => '',
-            'error' => $lastError ?? 'Unknown fetch failure.',
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function fetchWithRedirects(string $url): array
-    {
-        $currentUrl = $url;
-        $redirects = 0;
-        $maxRedirects = 5;
-
-        while ($redirects <= $maxRedirects) {
-            $response = $this->fetchRaw($currentUrl);
-
-            // If network error, return immediately (let fetchWithRetry handle retry)
-            if (!$response['success'] && empty($response['status_code'])) {
-                 return $response;
-            }
-
-            $status = (int) ($response['status_code'] ?? 0);
-
-            // Handle redirects
-            if ($status >= 300 && $status < 400) {
-                $headers = (string) ($response['headers'] ?? '');
-                if (preg_match('/^Location:\s*(.*)$/im', $headers, $matches)) {
-                    $location = trim($matches[1]);
-                    if ($location !== '') {
-                        $nextUrl = $this->urlNormalizer->resolveUrl($currentUrl, $location);
-                        if ($nextUrl !== null) {
-                            try {
-                                // Validate the new URL against SSRF policy
-                                $this->ssrfGuard->validateAndResolve($nextUrl);
-                                $currentUrl = $nextUrl;
-                                $redirects++;
-                                continue;
-                            } catch (\Throwable $e) {
-                                return [
-                                    'success' => false,
-                                    'status_code' => 0,
-                                    'content_type' => null,
-                                    'body' => '',
-                                    'error' => 'SSRF_BLOCK_REDIRECT: ' . $e->getMessage(),
-                                ];
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Not a redirect or max redirects reached (actually max redirects logic is implicitly handled by loop condition)
-            // Wait, if loop finishes, we return the last response.
-            // But if we are redirecting, we 'continue'.
-            // So if we break here, it means we are done.
-            return $response;
-        }
-
-        return [
-            'success' => false,
-            'status_code' => 0,
-            'content_type' => null,
-            'body' => '',
-            'error' => 'Too many redirects.',
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function fetchRaw(string $url): array
-    {
-        try {
-            $resolved = $this->ssrfGuard->validateAndResolve($url);
-        } catch (\Throwable $e) {
-            return [
-                'success' => false,
-                'status_code' => 0,
-                'content_type' => null,
-                'body' => '',
-                'headers' => '',
-                'error' => 'SSRF_BLOCK: ' . $e->getMessage(),
-            ];
-        }
-
-        $ch = curl_init();
-        curl_setopt_array($ch, [
-            CURLOPT_URL => $url,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false, // SECURITY: Disable auto-follow to prevent SSRF bypass
-            CURLOPT_TIMEOUT => $this->timeout,
-            CURLOPT_CONNECTTIMEOUT => min(8, $this->timeout),
-            CURLOPT_USERAGENT => 'CybokronForbiddenContentChecker/3.0',
-            CURLOPT_FAILONERROR => false,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_ENCODING => '',
-            CURLOPT_HEADER => true,
-            CURLOPT_RESOLVE => [sprintf('%s:%d:%s', $resolved['host'], $resolved['port'], $resolved['ip'])],
-        ]);
-
-        $raw = curl_exec($ch);
-        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
-        $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE) ?: null;
-        $errno = curl_errno($ch);
-        $error = curl_error($ch);
-        curl_close($ch);
-
-        if ($raw === false || $errno !== 0) {
-            return [
-                'success' => false,
-                'status_code' => $status,
-                'content_type' => $contentType,
-                'body' => '',
-                'headers' => '',
-                'error' => 'CURL_' . $errno . ': ' . $error,
-            ];
-        }
-
-        $headers = substr($raw, 0, $headerSize);
-        $body = substr($raw, $headerSize);
-        $success = $status > 0 && $status < 500;
-
-        if (!$success) {
-            return [
-                'success' => false,
-                'status_code' => $status,
-                'content_type' => $contentType,
-                'body' => $body,
-                'headers' => $headers,
-                'error' => 'HTTP_' . $status,
-            ];
-        }
-
-        return [
-            'success' => true,
-            'status_code' => $status,
-            'content_type' => $contentType,
-            'body' => $body,
-            'headers' => $headers,
-            'error' => null,
-        ];
     }
 
     private function isHtmlContentType(string $contentType): bool
@@ -637,7 +483,11 @@ final class Scanner
     private function matchKeyword(string $text, string $preparedKeyword, bool $regexMode, bool $exactMatch): bool
     {
         if ($regexMode) {
-            return @preg_match($preparedKeyword, $text) === 1;
+            $result = @preg_match($preparedKeyword, $text);
+            // false: a limit of PCRE was reached. That is not the same as "no match".
+            $this->regexFailed = $this->regexFailed || $result === false;
+
+            return $result === 1;
         }
 
         if ($exactMatch) {

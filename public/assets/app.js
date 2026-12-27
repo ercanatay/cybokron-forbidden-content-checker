@@ -235,6 +235,7 @@
     rate_limited: "error.rate_limited",
     validation_error: "error.validation",
     not_found: "error.not_found",
+    limit_exceeded: "error.limit_exceeded",
     scan_create_failed: "error.scan_create_failed",
     sitemap_discovery_failed: "error.sitemap_failed",
     bulk_import_failed: "error.bulk_import_failed",
@@ -933,6 +934,10 @@
       cancelled: formatNumber(count("cancelled")),
     }));
 
+    const hidden = count("suppressed") > 0 && create("small", "", t("stats.suppressed", "{count} hidden by suppression rules", {
+      count: formatNumber(count("suppressed")),
+    }));
+
     let exportHost;
     if (legacy) {
       exportHost = create("div", "", undefined, { id: "exportHost", hidden: true });
@@ -946,7 +951,7 @@
       add(create("div", "", undefined, { id: "statsHost" }), statList([
         [t("stats.status", "Status"), statusBadge(scan.status || "unknown"), true],
         [t("stats.targets", "Targets"), formatNumber(count("target"))],
-        [t("stats.matches", "Matches"), formatNumber(count("match"))],
+        [t("stats.matches", "Matches"), [formatNumber(count("match")), hidden]],
         [t("stats.completed", "Completed"), formatNumber(count("completed"))],
         [t("stats.failed", "Failed"), [formatNumber(failed), breakdown]],
       ])),
@@ -1105,6 +1110,7 @@
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
+        "X-CSRF-Token": state.csrfToken || "",
       },
       body: JSON.stringify({ domain: target, extraKeywords: keywords }),
     }).catch(() => null);
@@ -1345,7 +1351,7 @@
           type: "submit", id: "startScan", action: "startScan", busyLabel: t("scan.starting", "Starting scan..."),
           locked: () => locked || isStarting(),
         }),
-        button(t("scan.legacy_run", "Run Legacy Worker Pool"), {
+        state.legacyEnabled !== false && button(t("scan.legacy_run", "Run Legacy Worker Pool"), {
           kind: "secondary", id: "runLegacy", action: "runLegacy",
           busyLabel: t("scan.legacy_running", "Running legacy pool..."),
           locked: () => locked || isStarting(), onClick: runLegacyBatch,
@@ -1713,7 +1719,9 @@
       return;
     }
 
-    await updaterRequest("approveUpdate", "/updates/approve", { version }, () =>
+    // The commit shown here is what gets approved, even if the release changes in the meantime.
+    const commit = updaterStatus.latestCommit;
+    await updaterRequest("approveUpdate", "/updates/approve", commit ? { version, commit } : { version }, () =>
       [msg("update.approve_success", "Update approved."), "success"]);
   };
 
@@ -1780,20 +1788,21 @@
       create("dt", "", label),
       add(create("dd"), create("bdi", "", value ? textOf(value) : "-"))
     );
+    const withCommit = (version, commit) => (version && commit ? `${version} (${commit.slice(0, 7)})` : version);
     const waiting = () => UPDATE_ACTIONS.some((action) => busy.has(action));
 
     return panel("updates", title, { subtitle },
       updateSteps(phase),
       statList([
         [t("update.installed", "Installed"), create("bdi", "", status.installedVersion || "-")],
-        [t("update.latest", "Latest"), create("bdi", "", status.latestVersion || "-")],
+        [t("update.latest", "Latest"), create("bdi", "", withCommit(status.latestVersion, status.latestCommit) || "-")],
         [t("update.status", "Status"), updateStatusBadge(phase), true],
         [t("update.last_check", "Last Check"), time(status.lastCheckAt), true],
         [t("update.last_apply", "Last Apply"), time(status.lastApplyAt), true],
       ]),
       add(
         create("dl", "facts"),
-        fact(t("update.approved", "Approved"), status.approvedVersion),
+        fact(t("update.approved", "Approved"), withCommit(status.approvedVersion, status.approvedCommit)),
         fact(t("update.transport", "Last Transport"), status.lastTransport),
         fact(t("update.error", "Last Error"), status.lastError)
       ),
@@ -1950,7 +1959,7 @@
         create("dt", "", t("token.scope", "Scope")),
         add(create("dd"), create("bdi", "mono", TOKEN_SCOPE, { dir: "ltr" }))
       )),
-      create("p", "hint", t("token.no_expiry", "This token does not expire."))
+      create("p", "hint", t("token.expiry_days", "This token expires after {days} days.", { days: formatNumber(state.tokenDays || 90) }))
     );
     form.querySelector(".facts").style.gridTemplateColumns = "minmax(0,1fr)";
 

@@ -190,7 +190,7 @@
     "update.revoke_title": "Revoke approval for {version}?",
     "update.revoke_body": "The CLI will not apply this version until it is approved again.",
     "token.scope": "Scope",
-    "token.no_expiry": "This token does not expire.",
+    "token.expiry_days": "This token expires after {days} days.",
     "token.name_required": "Enter a token name.",
     "token.issuing": "Issuing token...",
     "token.value": "Token",
@@ -204,5 +204,7 @@
     "error.update_approve": "The update could not be approved. Reload the page and try again.",
     "error.update_revoke": "The approval could not be revoked. Reload the page and try again.",
     "error.internal": "An internal error occurred.",
-    "error.unexpected_response": "The server sent an unexpected response."
+    "error.unexpected_response": "The server sent an unexpected response.",
+    "error.limit_exceeded": "The request exceeds a limit. Use fewer or shorter entries.",
+    "stats.suppressed": "{count} hidden by suppression rules"
 }

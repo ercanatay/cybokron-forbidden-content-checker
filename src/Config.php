@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker;
 
 use ForbiddenChecker\Support\EnvLoader;
+use ForbiddenChecker\Support\StoragePermissions;
 
 final class Config
 {
@@ -29,6 +30,10 @@ final class Config
         $root ??= dirname(__DIR__);
         EnvLoader::load($root . '/.env');
 
+        $dbPath = self::path($root, self::string('FCC_DB_PATH', 'storage/checker.sqlite'));
+        $logFile = self::path($root, self::string('FCC_LOG_FILE', 'storage/logs/app.log'));
+        StoragePermissions::restrictNewFiles($dbPath);
+
         $storageDir = $root . '/storage';
         if (!is_dir($storageDir)) {
             mkdir($storageDir, 0775, true);
@@ -44,30 +49,48 @@ final class Config
             mkdir($reportDir, 0775, true);
         }
 
+        StoragePermissions::tighten($storageDir, $dbPath, $logFile);
+
         $defaultLocale = self::string('FCC_DEFAULT_LOCALE', 'en-US');
 
         return [
             'app_name' => self::string('FCC_APP_NAME', 'Cybokron Forbidden Content Checker v3'),
             'app_env' => self::string('FCC_APP_ENV', 'production'),
-            'app_debug' => self::bool('FCC_APP_DEBUG', false),
-            'app_secret' => self::string('FCC_APP_SECRET', 'change-me-in-production'),
+            // Debug mode puts internal messages into answers, which must not happen in production.
+            'app_debug' => self::bool('FCC_APP_DEBUG', false) && self::string('FCC_APP_ENV', 'production') !== 'production',
+            'app_secret' => self::string('FCC_APP_SECRET', ''),
             'default_locale' => in_array($defaultLocale, self::SUPPORTED_LOCALES, true) ? $defaultLocale : 'en-US',
-            'db_path' => self::path($root, self::string('FCC_DB_PATH', 'storage/checker.sqlite')),
-            'log_file' => self::path($root, self::string('FCC_LOG_FILE', 'storage/logs/app.log')),
+            'db_path' => $dbPath,
+            'log_file' => $logFile,
             'report_dir' => $reportDir,
             'max_concurrency' => self::int('FCC_MAX_CONCURRENCY', 5, 1),
             'request_timeout' => self::int('FCC_REQUEST_TIMEOUT', 15, 1),
             'max_pages' => self::int('FCC_MAX_PAGES', 3, 1),
             'max_results_per_keyword' => self::int('FCC_MAX_RESULTS_PER_KEYWORD', 5, 1),
             'max_retries' => self::int('FCC_MAX_RETRIES', 2, 0),
+            'max_response_bytes' => self::int('FCC_MAX_RESPONSE_BYTES', 5 * 1024 * 1024, 1024),
+            'max_sitemap_bytes' => self::int('FCC_MAX_SITEMAP_BYTES', 10 * 1024 * 1024, 1024),
+            'max_targets_per_scan' => self::int('FCC_MAX_TARGETS_PER_SCAN', 1000, 1),
+            'max_keywords_per_scan' => self::int('FCC_MAX_KEYWORDS_PER_SCAN', 100, 1),
+            'max_checks_per_scan' => self::int('FCC_MAX_CHECKS_PER_SCAN', 10000, 1),
+            'max_checks_per_sync_scan' => self::int('FCC_MAX_CHECKS_PER_SYNC_SCAN', 50, 1),
+            'max_queued_scans_per_user' => self::int('FCC_MAX_QUEUED_SCANS_PER_USER', 100, 1),
+            'max_sitemap_requests' => self::int('FCC_MAX_SITEMAP_REQUESTS', 50, 1),
             'allow_private_network' => self::bool('FCC_ALLOW_PRIVATE_NETWORK', false),
             'session_name' => self::string('FCC_SESSION_NAME', 'fcc_session'),
+            'session_idle_sec' => self::int('FCC_SESSION_IDLE_SEC', 7200, 60),
+            'session_max_sec' => self::int('FCC_SESSION_MAX_SEC', 43200, 60),
+            'api_token_days' => self::int('FCC_API_TOKEN_DAYS', 90, 1),
+            'api_token_max_days' => self::int('FCC_API_TOKEN_MAX_DAYS', 365, 1),
+            'audit_retention_days' => self::int('FCC_AUDIT_RETENTION_DAYS', 365, 1),
+            'hsts_max_age' => self::int('FCC_HSTS_MAX_AGE', 0, 0),
             'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),
             'email_from' => self::string('FCC_EMAIL_FROM', 'noreply@example.com'),
             'email_enabled' => self::bool('FCC_EMAIL_ENABLED', false),
             'rate_limit_global' => self::int('FCC_RATE_LIMIT_GLOBAL', 300, 1),
             'rate_limit_user' => self::int('FCC_RATE_LIMIT_USER', 120, 1),
             'rate_limit_window_sec' => self::int('FCC_RATE_LIMIT_WINDOW_SEC', 60, 1),
+            'trusted_proxies' => preg_split('/[\s,]+/', self::string('FCC_TRUSTED_PROXIES', ''), -1, PREG_SPLIT_NO_EMPTY) ?: [],
             'worker_stale_after_sec' => self::int('FCC_WORKER_STALE_AFTER_SEC', 120, 1),
             'compat_legacy_enabled' => self::bool('FCC_COMPAT_LEGACY_ENABLED', true),
             'update_enabled' => self::bool('FCC_UPDATE_ENABLED', true),

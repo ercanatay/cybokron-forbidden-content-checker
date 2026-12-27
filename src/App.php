@@ -8,9 +8,12 @@ use ForbiddenChecker\Domain\Analytics\DashboardService;
 use ForbiddenChecker\Domain\Analytics\TrendService;
 use ForbiddenChecker\Domain\Auth\AuthService;
 use ForbiddenChecker\Domain\Auth\TotpService;
+use ForbiddenChecker\Domain\Auth\UserService;
 use ForbiddenChecker\Domain\I18n\Translator;
 use ForbiddenChecker\Domain\Scan\BulkImportService;
+use ForbiddenChecker\Domain\Scan\DomainPolicy;
 use ForbiddenChecker\Domain\Scan\ResultScorer;
+use ForbiddenChecker\Domain\Scan\ScanLimits;
 use ForbiddenChecker\Domain\Scan\ScanService;
 use ForbiddenChecker\Domain\Scan\Scanner;
 use ForbiddenChecker\Domain\Scan\ScheduleService;
@@ -21,6 +24,7 @@ use ForbiddenChecker\Domain\Scan\UrlNormalizer;
 use ForbiddenChecker\Domain\Update\UpdateApplier;
 use ForbiddenChecker\Domain\Update\UpdateService;
 use ForbiddenChecker\Http\Request;
+use ForbiddenChecker\Infrastructure\Audit\AuditLog;
 use ForbiddenChecker\Infrastructure\Db\Database;
 use ForbiddenChecker\Infrastructure\Db\Migrator;
 use ForbiddenChecker\Infrastructure\Export\ReportExporter;
@@ -28,13 +32,16 @@ use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
 use ForbiddenChecker\Infrastructure\Observability\MetricsService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
+use ForbiddenChecker\Infrastructure\Security\Credentials;
 use ForbiddenChecker\Infrastructure\Security\CsrfTokenManager;
 use ForbiddenChecker\Infrastructure\Security\RateLimiter;
+use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
 use ForbiddenChecker\Infrastructure\Update\CommandRunner;
 use ForbiddenChecker\Infrastructure\Update\GitHubReleaseClient;
 use ForbiddenChecker\Infrastructure\Update\UpdateStateRepository;
 use ForbiddenChecker\Infrastructure\Update\VersionComparator;
+use ForbiddenChecker\Support\ConfigurationException;
 use PDO;
 
 final class App
@@ -45,6 +52,7 @@ final class App
     private CsrfTokenManager $csrfTokenManager;
     private RateLimiter $rateLimiter;
     private AuthService $authService;
+    private UserService $userService;
     private ScanService $scanService;
     private QueueService $queueService;
     private MetricsService $metricsService;
@@ -62,6 +70,10 @@ final class App
      */
     public function __construct(private readonly array $config)
     {
+        if (!Credentials::isUsableSecret((string) $config['app_secret'])) {
+            throw new ConfigurationException('FCC_APP_SECRET is not set or is a published example value. Set a long random value.');
+        }
+
         $this->db = new Database((string) $config['db_path']);
         $this->logger = new Logger((string) $config['log_file'], (bool) $config['app_debug']);
         $this->translator = new Translator($config, dirname(__DIR__) . '/locales');
@@ -80,25 +92,36 @@ final class App
             $this->logger,
             $totpService,
             (string) $config['session_name'],
-            (string) $config['app_secret']
+            (string) $config['app_secret'],
+            (int) $config['session_idle_sec'],
+            (int) $config['session_max_sec'],
+            (int) $config['api_token_days'],
+            (int) $config['api_token_max_days'],
+            new AuditLog($this->db->pdo(), (int) $config['audit_retention_days'])
         );
+        $this->userService = new UserService($this->db->pdo(), $this->authService);
 
         $urlNormalizer = new UrlNormalizer();
-        $ssrfGuard = new SsrfGuard((bool) $config['allow_private_network']);
+        $domainPolicy = new DomainPolicy($this->db->pdo());
+        $httpClient = new SafeHttpClient(
+            new SsrfGuard((bool) $config['allow_private_network']),
+            (int) $config['request_timeout'],
+            $domainPolicy->isAllowed(...)
+        );
         $scanService = new ScanService(
             $this->db->pdo(),
             new Scanner(
                 $urlNormalizer,
                 new ResultScorer(),
-                new SuppressionService($this->db->pdo()),
-                $ssrfGuard,
-                $this->logger,
-                (int) $config['request_timeout'],
+                new SuppressionService($this->db->pdo(), $this->logger),
+                $httpClient,
                 (int) $config['max_retries'],
                 (int) $config['max_pages'],
-                (int) $config['max_results_per_keyword']
+                (int) $config['max_results_per_keyword'],
+                (int) $config['max_response_bytes']
             ),
             $urlNormalizer,
+            $domainPolicy,
             $this->queueService,
             new NotificationService(
                 $this->db->pdo(),
@@ -108,13 +131,20 @@ final class App
                 (string) $config['email_from']
             ),
             new TrendService($this->db->pdo()),
-            $this->logger
+            $this->logger,
+            new ScanLimits(
+                (int) $config['max_targets_per_scan'],
+                (int) $config['max_keywords_per_scan'],
+                (int) $config['max_checks_per_scan'],
+                (int) $config['max_checks_per_sync_scan'],
+                (int) $config['max_queued_scans_per_user']
+            )
         );
         $this->scanService = $scanService;
 
         $this->tagService = new TagService($this->db->pdo());
         $this->scheduleService = new ScheduleService($this->db->pdo(), $this->scanService, $this->logger);
-        $this->sitemapDiscovery = new SitemapDiscovery($ssrfGuard, $urlNormalizer, $this->logger, (int) $config['request_timeout']);
+        $this->sitemapDiscovery = new SitemapDiscovery($httpClient, $urlNormalizer, $this->logger, (int) $config['max_sitemap_bytes'], (int) $config['max_sitemap_requests']);
         $this->bulkImportService = new BulkImportService($urlNormalizer);
         $this->dashboardService = new DashboardService($this->db->pdo());
 
@@ -190,6 +220,11 @@ final class App
         return $this->authService;
     }
 
+    public function users(): UserService
+    {
+        return $this->userService;
+    }
+
     public function scan(): ScanService
     {
         return $this->scanService;
@@ -250,11 +285,11 @@ final class App
      */
     public function enforceRateLimit(Request $request, ?array $user): bool
     {
-        if (!$this->rateLimiter->check('global', (int) $this->config['rate_limit_global'])) {
-            return false;
-        }
+        // A request beyond its own limit must not use up the shared one, and visitors who are not
+        // logged in must not use up the one of those who are.
+        $identifier = $user ? 'user:' . (string) $user['id'] : 'ip:' . Request::networkOf($request->ip());
 
-        $identifier = $user ? 'user:' . (string) $user['id'] : 'ip:' . $request->ip();
-        return $this->rateLimiter->check($identifier, (int) $this->config['rate_limit_user']);
+        return $this->rateLimiter->check($identifier, (int) $this->config['rate_limit_user'])
+            && $this->rateLimiter->check($user ? 'global:users' : 'global:visitors', (int) $this->config['rate_limit_global']);
     }
 }
