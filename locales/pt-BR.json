@@ -196,5 +196,13 @@
     "token.value": "Token",
     "token.once": "Salve este token agora. Ele é exibido apenas uma vez.",
     "token.copy": "Copiar token",
-    "token.copy_failed": "O token foi emitido, mas não foi copiado. Selecione-o e copie manualmente."
+    "token.copy_failed": "O token foi emitido, mas não foi copiado. Selecione-o e copie manualmente.",
+    "auth.logging_out": "Saindo...",
+    "bulk.importing": "Importando URLs...",
+    "update.approving": "Aprovando atualização...",
+    "update.revoking": "Revogando aprovação...",
+    "error.update_approve": "Não foi possível aprovar a atualização. Recarregue a página e tente novamente.",
+    "error.update_revoke": "Não foi possível revogar a aprovação. Recarregue a página e tente novamente.",
+    "error.internal": "Ocorreu um erro interno.",
+    "error.unexpected_response": "O servidor enviou uma resposta inesperada."
 }

@@ -196,5 +196,13 @@
     "token.value": "Token",
     "token.once": "Save this token now. It is shown only once.",
     "token.copy": "Copy token",
-    "token.copy_failed": "The token was issued but not copied. Select it and copy it yourself."
+    "token.copy_failed": "The token was issued but not copied. Select it and copy it yourself.",
+    "auth.logging_out": "Logging out...",
+    "bulk.importing": "Importing URLs...",
+    "update.approving": "Approving update...",
+    "update.revoking": "Revoking approval...",
+    "error.update_approve": "The update could not be approved. Reload the page and try again.",
+    "error.update_revoke": "The approval could not be revoked. Reload the page and try again.",
+    "error.internal": "An internal error occurred.",
+    "error.unexpected_response": "The server sent an unexpected response."
 }

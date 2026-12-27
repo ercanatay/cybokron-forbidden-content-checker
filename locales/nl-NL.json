@@ -196,5 +196,13 @@
     "token.value": "Token",
     "token.once": "Sla dit token nu op. Het wordt slechts één keer getoond.",
     "token.copy": "Token kopiëren",
-    "token.copy_failed": "Het token is uitgegeven maar niet gekopieerd. Selecteer het en kopieer het zelf."
+    "token.copy_failed": "Het token is uitgegeven maar niet gekopieerd. Selecteer het en kopieer het zelf.",
+    "auth.logging_out": "Uitloggen...",
+    "bulk.importing": "URL's importeren...",
+    "update.approving": "Update wordt goedgekeurd...",
+    "update.revoking": "Goedkeuring wordt ingetrokken...",
+    "error.update_approve": "De update kon niet worden goedgekeurd. Laad de pagina opnieuw en probeer het opnieuw.",
+    "error.update_revoke": "De goedkeuring kon niet worden ingetrokken. Laad de pagina opnieuw en probeer het opnieuw.",
+    "error.internal": "Er is een interne fout opgetreden.",
+    "error.unexpected_response": "De server heeft een onverwacht antwoord gestuurd."
 }

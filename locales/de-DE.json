@@ -196,5 +196,13 @@
     "token.value": "Token",
     "token.once": "Speichern Sie dieses Token jetzt. Es wird nur einmal angezeigt.",
     "token.copy": "Token kopieren",
-    "token.copy_failed": "Das Token wurde erstellt, aber nicht kopiert. Wählen Sie es aus und kopieren Sie es selbst."
+    "token.copy_failed": "Das Token wurde erstellt, aber nicht kopiert. Wählen Sie es aus und kopieren Sie es selbst.",
+    "auth.logging_out": "Wird abgemeldet...",
+    "bulk.importing": "URLs werden importiert...",
+    "update.approving": "Update wird genehmigt...",
+    "update.revoking": "Genehmigung wird widerrufen...",
+    "error.update_approve": "Das Update konnte nicht genehmigt werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
+    "error.update_revoke": "Die Genehmigung konnte nicht widerrufen werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
+    "error.internal": "Ein interner Fehler ist aufgetreten.",
+    "error.unexpected_response": "Der Server hat eine unerwartete Antwort gesendet."
 }

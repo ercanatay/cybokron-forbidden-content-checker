@@ -196,5 +196,13 @@
     "token.value": "Token",
     "token.once": "Enregistrez ce token maintenant. Il n'est affiché qu'une seule fois.",
     "token.copy": "Copier le token",
-    "token.copy_failed": "Le token a été créé mais pas copié. Sélectionnez-le et copiez-le vous-même."
+    "token.copy_failed": "Le token a été créé mais pas copié. Sélectionnez-le et copiez-le vous-même.",
+    "auth.logging_out": "Déconnexion...",
+    "bulk.importing": "Importation des URL en cours...",
+    "update.approving": "Approbation de la mise à jour en cours...",
+    "update.revoking": "Révocation de l'approbation en cours...",
+    "error.update_approve": "La mise à jour n'a pas pu être approuvée. Rechargez la page et réessayez.",
+    "error.update_revoke": "L'approbation n'a pas pu être révoquée. Rechargez la page et réessayez.",
+    "error.internal": "Une erreur interne s'est produite.",
+    "error.unexpected_response": "Le serveur a envoyé une réponse inattendue."
 }

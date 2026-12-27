@@ -225,8 +225,8 @@
   };
 
   // ── Server ──────────────────────────────────────────────────
-  // Catalog keys of the messages the server translates. It answers in the language of the user
-  // profile, which can differ from the language chosen on screen.
+  // Catalog keys by error code. The server answers in the language of the user profile, which can
+  // differ from the language chosen on screen, and some of its messages are English only.
   const SERVER_MESSAGES = {
     unauthorized: "error.unauthorized",
     auth_failed: "error.auth_failed",
@@ -240,6 +240,10 @@
     bulk_import_failed: "error.bulk_import_failed",
     tag_create_failed: "error.validation",
     schedule_create_failed: "error.validation",
+    update_check_failed: "error.internal",
+    update_approval_failed: "error.update_approve",
+    update_revoke_failed: "error.update_revoke",
+    internal_error: "error.internal",
   };
 
   const requestError = (message, status) => {
@@ -251,6 +255,11 @@
 
   const networkError = () =>
     requestError(msg("error.network", "Could not reach the server. Check your connection and try again."));
+
+  /** For an answer without a message of its own. The code of a successful response explains nothing. */
+  const statusMessage = (response) => (response.ok
+    ? t("error.unexpected_response", "The server sent an unexpected response.")
+    : `HTTP ${response.status}`);
 
   /** The request belongs to a session that is over; nothing is left to report. */
   const abandoned = () => Object.assign(new Error("Session ended."), { abandoned: true });
@@ -290,9 +299,11 @@
     }
     if (!response.ok || !json || json.success !== true) {
       const error = json?.error || {};
-      const message = error.message || `HTTP ${response.status}`;
       const key = SERVER_MESSAGES[error.code];
-      throw requestError(() => (key && error.locale !== state.locale ? t(key, message) : message), response.status);
+      throw requestError(
+        () => (key ? t(key, error.message) : error.message || statusMessage(response)),
+        response.status
+      );
     }
 
     return json;
@@ -1107,7 +1118,7 @@
       throw abandoned();
     }
     if (!response.ok || !data) {
-      throw requestError(data?.error?.message || data?.error || `HTTP ${response.status}`, response.status);
+      throw requestError(data?.error?.message || data?.error || statusMessage(response), response.status);
     }
     return data;
   };
@@ -1230,7 +1241,9 @@
       body: form,
       actions: [
         cancelButton(),
-        button(t("bulk.import", "Bulk Import"), { type: "submit", form: "bulkForm", action: "bulkImport" }),
+        button(t("bulk.import", "Bulk Import"), {
+          type: "submit", form: "bulkForm", action: "bulkImport", busyLabel: t("bulk.importing", "Importing URLs..."),
+        }),
       ],
       focus: content,
     });
@@ -1508,7 +1521,7 @@
       ),
       add(
         create("div", "sc-meta"),
-        add(create("span"), frequencies()[schedule.schedule_cron] || create("bdi", "mono", schedule.schedule_cron, { dir: "ltr" })),
+        add(create("span"), frequencies()[schedule.schedule_cron] || create("bdi", "mono any", schedule.schedule_cron, { dir: "ltr" })),
         add(
           create("span", "", `${t("schedules.next", "Next")}: `),
           add(create("bdi", "d num"), day, time && create("span", "nb", time))
@@ -1788,11 +1801,11 @@
           busyLabel: t("update.checking", "Checking for updates..."), onClick: () => checkForUpdatesAction(true),
         }),
         button(t("update.approve", "Approve update"), {
-          id: "approveUpdate", action: "approveUpdate",
+          id: "approveUpdate", action: "approveUpdate", busyLabel: t("update.approving", "Approving update..."),
           locked: () => waiting() || !(status.latestVersion && phase === "update_available"), onClick: approveUpdateAction,
         }),
         button(t("update.revoke", "Revoke approval"), {
-          kind: "danger", id: "revokeApproval", action: "revokeApproval",
+          kind: "danger", id: "revokeApproval", action: "revokeApproval", busyLabel: t("update.revoking", "Revoking approval..."),
           locked: () => waiting() || !status.approvedVersion, onClick: revokeApprovalAction,
         })
       ),
@@ -2083,7 +2096,8 @@
         kind: "secondary", icon: "key", id: `issueToken${place}`, locked: !canWrite(), onClick: issueToken,
       }),
       button(t("auth.logout", "Logout"), {
-        kind: "danger", icon: "out", flip: true, id: `logout${place}`, action: "logout", onClick: logout,
+        kind: "danger", icon: "out", flip: true, id: `logout${place}`, action: "logout",
+        busyLabel: t("auth.logging_out", "Logging out..."), onClick: logout,
       }),
     ];
 

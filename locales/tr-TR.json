@@ -196,5 +196,13 @@
     "token.value": "Token",
     "token.once": "Bu token'ı şimdi kaydedin. Yalnızca bir kez gösterilir.",
     "token.copy": "Token'ı kopyala",
-    "token.copy_failed": "Token oluşturuldu ancak kopyalanamadı. Seçip kendiniz kopyalayın."
+    "token.copy_failed": "Token oluşturuldu ancak kopyalanamadı. Seçip kendiniz kopyalayın.",
+    "auth.logging_out": "Çıkış yapılıyor...",
+    "bulk.importing": "URL'ler içe aktarılıyor...",
+    "update.approving": "Güncelleme onaylanıyor...",
+    "update.revoking": "Onay geri alınıyor...",
+    "error.update_approve": "Güncelleme onaylanamadı. Sayfayı yenileyip tekrar deneyin.",
+    "error.update_revoke": "Onay geri alınamadı. Sayfayı yenileyip tekrar deneyin.",
+    "error.internal": "Dahili bir hata oluştu.",
+    "error.unexpected_response": "Sunucu beklenmeyen bir yanıt gönderdi."
 }
