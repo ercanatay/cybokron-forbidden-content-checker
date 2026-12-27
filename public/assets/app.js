@@ -705,6 +705,9 @@
     progress = { value: 0, text: "0/0" };
   };
 
+  /** The two kinds of run share the progress bar and the results, so only one can be started at a time. */
+  const isStarting = () => busy.has("startScan") || busy.has("runLegacy");
+
   const showProgress = (value, text) => {
     progress = { value, text };
     const bar = byId("scanProgress");
@@ -1045,7 +1048,7 @@
 
   const startScan = async (event) => {
     event.preventDefault();
-    const targets = busy.has("startScan") ? null : readTargets();
+    const targets = isStarting() ? null : readTargets();
     if (!targets) {
       return;
     }
@@ -1139,7 +1142,7 @@
   };
 
   const runLegacyBatch = async () => {
-    const targets = busy.has("runLegacy") ? null : readTargets();
+    const targets = isStarting() ? null : readTargets();
     if (!targets) {
       return;
     }
@@ -1323,11 +1326,13 @@
       add(
         create("div", "actions"),
         button(t("scan.start", "Start Scan"), {
-          type: "submit", id: "startScan", action: "startScan", busyLabel: t("scan.starting", "Starting scan..."), locked,
+          type: "submit", id: "startScan", action: "startScan", busyLabel: t("scan.starting", "Starting scan..."),
+          locked: () => locked || isStarting(),
         }),
         button(t("scan.legacy_run", "Run Legacy Worker Pool"), {
           kind: "secondary", id: "runLegacy", action: "runLegacy",
-          busyLabel: t("scan.legacy_running", "Running legacy pool..."), locked, onClick: runLegacyBatch,
+          busyLabel: t("scan.legacy_running", "Running legacy pool..."),
+          locked: () => locked || isStarting(), onClick: runLegacyBatch,
         })
       ),
       add(
