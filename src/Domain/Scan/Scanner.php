@@ -6,12 +6,16 @@ namespace ForbiddenChecker\Domain\Scan;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
+use ForbiddenChecker\Support\Utils;
+use Closure;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
 
 final class Scanner
 {
+    private ?Closure $heartbeat = null;
+
     public function __construct(
         private readonly UrlNormalizer $urlNormalizer,
         private readonly ResultScorer $resultScorer,
@@ -33,10 +37,12 @@ final class Scanner
     /**
      * @param array<int, string> $keywords
      * @param array<string, mixed> $options
+     * @param Closure(): void|null $heartbeat Called before every fetch attempt so long scans can report liveness
      * @return array<string, mixed>
      */
-    public function scanTarget(string $target, array $keywords, array $options = []): array
+    public function scanTarget(string $target, array $keywords, array $options = [], ?Closure $heartbeat = null): array
     {
+        $this->heartbeat = $heartbeat;
         $normalized = $this->urlNormalizer->normalizeInput($target);
         if ($normalized === null) {
             return [
@@ -63,6 +69,11 @@ final class Scanner
 
         $regexMode = (($options['keyword_mode'] ?? 'exact') === 'regex');
         $exactMatch = (bool) ($options['exact_match'] ?? false);
+        $maxPages = max(1, (int) ($options['max_pages'] ?? $this->maxPages));
+        $maxResults = max(1, (int) ($options['max_results_per_keyword'] ?? $this->maxResultsPerKeyword));
+
+        // A target with a path (e.g. from sitemap discovery) names a page to check itself.
+        $isPage = $normalized !== $baseUrl . '/';
 
         $allMatches = [];
         $allErrors = [];
@@ -74,26 +85,30 @@ final class Scanner
                 continue;
             }
 
-            $keywordMatches = [];
+            $keywordMatches = $isPage
+                ? $this->scanGeneric($normalized, $keyword, $regexMode, $exactMatch, $maxResults, $fetchDetails, $allErrors)
+                : [];
             $searchUrl = $baseUrl . '/?s=' . rawurlencode($keyword);
-            $wpResults = $this->crawlSearchPages($searchUrl, $baseUrl, $keyword, $regexMode, $exactMatch, 'wordpress_search', $fetchDetails, $allErrors);
+            $wpResults = $this->crawlSearchPages($searchUrl, $baseUrl, $keyword, $regexMode, $exactMatch, $maxPages, $maxResults, 'wordpress_search', $fetchDetails, $allErrors);
             $keywordMatches = array_merge($keywordMatches, $wpResults);
 
             if (count($keywordMatches) === 0) {
-                $restUrl = $baseUrl . '/wp-json/wp/v2/search?search=' . rawurlencode($keyword) . '&per_page=' . $this->maxResultsPerKeyword;
-                $restMatches = $this->scanWpRest($restUrl, $keyword, $regexMode, $exactMatch, $fetchDetails, $allErrors);
+                $restUrl = $baseUrl . '/wp-json/wp/v2/search?search=' . rawurlencode($keyword) . '&per_page=' . $maxResults;
+                $restMatches = $this->scanWpRest($restUrl, $keyword, $regexMode, $exactMatch, $maxResults, $fetchDetails, $allErrors);
                 $keywordMatches = array_merge($keywordMatches, $restMatches);
             }
 
-            if (count($keywordMatches) === 0) {
-                $homeFallback = $this->scanGeneric($baseUrl, $keyword, $regexMode, $exactMatch, $fetchDetails, $allErrors);
+            if (count($keywordMatches) === 0 && !$isPage) {
+                $homeFallback = $this->scanGeneric($baseUrl, $keyword, $regexMode, $exactMatch, $maxResults, $fetchDetails, $allErrors);
                 $keywordMatches = array_merge($keywordMatches, $homeFallback);
             }
 
+            $unique = [];
             foreach ($keywordMatches as $match) {
                 $signature = strtolower((string) $match['url']) . '|' . strtolower($keyword);
-                $allMatches[$signature] = $match;
+                $unique[$signature] ??= $match;
             }
+            $allMatches += array_slice($unique, 0, $maxResults, true);
         }
 
         $matches = array_values($allMatches);
@@ -138,6 +153,8 @@ final class Scanner
         string $keyword,
         bool $regexMode,
         bool $exactMatch,
+        int $maxPages,
+        int $maxResults,
         string $source,
         array &$fetchDetails,
         array &$allErrors
@@ -147,7 +164,7 @@ final class Scanner
         $nextUrl = $searchUrl;
         $pageCount = 0;
 
-        while ($nextUrl !== null && $pageCount < $this->maxPages) {
+        while ($nextUrl !== null && $pageCount < $maxPages) {
             if (isset($visited[$nextUrl])) {
                 break;
             }
@@ -172,17 +189,17 @@ final class Scanner
             }
 
             $html = (string) $response['body'];
-            $parsed = $this->parseHtmlForKeyword($html, $baseUrl, $keyword, $regexMode, $exactMatch, $source);
+            $parsed = $this->parseHtmlForKeyword($html, $baseUrl, $keyword, $regexMode, $exactMatch, $maxResults, $source);
             $results = array_merge($results, $parsed);
-            if (count($results) >= $this->maxResultsPerKeyword) {
-                return array_slice($results, 0, $this->maxResultsPerKeyword);
+            if (count($results) >= $maxResults) {
+                return array_slice($results, 0, $maxResults);
             }
 
             $nextUrl = $this->extractNextPageUrl($html, $baseUrl);
             $pageCount++;
         }
 
-        return array_slice($results, 0, $this->maxResultsPerKeyword);
+        return array_slice($results, 0, $maxResults);
     }
 
     /**
@@ -195,6 +212,7 @@ final class Scanner
         string $keyword,
         bool $regexMode,
         bool $exactMatch,
+        int $maxResults,
         array &$fetchDetails,
         array &$allErrors
     ): array {
@@ -222,13 +240,14 @@ final class Scanner
 
         $matches = [];
         // Optimization: Prepare keyword once outside loop
-        $preparedKeyword = $this->prepareKeyword($keyword, $regexMode, $exactMatch);
+        $preparedKeyword = $this->prepareKeyword($keyword, $regexMode);
 
         foreach ($decoded as $item) {
             if (!is_array($item)) {
                 continue;
             }
-            $title = trim((string) ($item['title'] ?? ''));
+            // REST titles are rendered HTML.
+            $title = Utils::normalizeWhitespace(html_entity_decode((string) ($item['title'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             $link = trim((string) ($item['url'] ?? ''));
             if ($title === '' || $link === '') {
                 continue;
@@ -245,7 +264,7 @@ final class Scanner
                 'severity' => $this->resultScorer->score($keyword, $title, $link, $regexMode),
             ];
 
-            if (count($matches) >= $this->maxResultsPerKeyword) {
+            if (count($matches) >= $maxResults) {
                 break;
             }
         }
@@ -259,22 +278,25 @@ final class Scanner
      * @return array<int, array<string, mixed>>
      */
     private function scanGeneric(
-        string $baseUrl,
+        string $url,
         string $keyword,
         bool $regexMode,
         bool $exactMatch,
+        int $maxResults,
         array &$fetchDetails,
         array &$allErrors
     ): array {
-        $response = $this->fetchWithRetry($baseUrl);
+        $response = $this->fetchWithRetry($url);
         $fetchDetails[] = [
-            'url' => $baseUrl,
+            'url' => $url,
             'status' => $response['status_code'],
             'content_type' => $response['content_type'],
             'error' => $response['error'],
         ];
 
-        if (!$response['success']) {
+        // A blocked (403/429) or missing page must not be reported as clean.
+        if (!$response['success'] || (int) $response['status_code'] >= 400) {
+            $allErrors[] = ['code' => 'fetch_failed', 'message' => 'Fetch failed for: ' . $url . ' (' . ($response['error'] ?? 'HTTP_' . $response['status_code']) . ')'];
             return [];
         }
 
@@ -283,7 +305,7 @@ final class Scanner
             return [];
         }
 
-        return $this->parseHtmlForKeyword((string) $response['body'], $baseUrl, $keyword, $regexMode, $exactMatch, 'generic_html');
+        return $this->parseHtmlForKeyword((string) $response['body'], $url, $keyword, $regexMode, $exactMatch, $maxResults, 'generic_html');
     }
 
     /**
@@ -295,6 +317,7 @@ final class Scanner
         string $keyword,
         bool $regexMode,
         bool $exactMatch,
+        int $maxResults,
         string $source
     ): array {
         libxml_use_internal_errors(true);
@@ -311,12 +334,13 @@ final class Scanner
         $results = [];
 
         // Optimization: Prepare keyword once outside loop
-        $preparedKeyword = $this->prepareKeyword($keyword, $regexMode, $exactMatch);
+        $preparedKeyword = $this->prepareKeyword($keyword, $regexMode);
 
         $query = "//a[normalize-space(string(.)) != '']";
-        if (!$regexMode && !$exactMatch) {
+        // XPath 1.0 has no Unicode case mapping, so only plain ASCII words can be pre-filtered.
+        if (!$regexMode && !$exactMatch && preg_match('/^[\x21-\x7E]+$/', $preparedKeyword) === 1) {
             $query = sprintf(
-                "//a[contains(translate(normalize-space(string(.)), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), %s)]",
+                "//a[contains(translate(string(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZİı', 'abcdefghijklmnopqrstuvwxyzii'), %s)]",
                 $this->xpathLiteral($preparedKeyword)
             );
         }
@@ -332,7 +356,7 @@ final class Scanner
                 continue;
             }
 
-            $title = trim($node->textContent);
+            $title = Utils::normalizeWhitespace($node->textContent);
             $href = trim($node->getAttribute('href'));
 
             if ($title === '' || $href === '') {
@@ -361,7 +385,7 @@ final class Scanner
                 'severity' => $this->resultScorer->score($keyword, $title, $resolved, $regexMode),
             ];
 
-            if (count($results) >= $this->maxResultsPerKeyword) {
+            if (count($results) >= $maxResults) {
                 break;
             }
         }
@@ -416,6 +440,10 @@ final class Scanner
         $lastResponse = null;
 
         while ($attempts <= $this->maxRetries) {
+            if ($this->heartbeat !== null) {
+                ($this->heartbeat)();
+            }
+
             // Replaced fetchOnce with fetchWithRedirects to handle redirects manually and securely
             $response = $this->fetchWithRedirects($url);
             if ($response['success']) {
@@ -597,17 +625,13 @@ final class Scanner
         return str_contains($ct, 'text/html') || str_contains($ct, 'application/xhtml+xml');
     }
 
-    private function prepareKeyword(string $keyword, bool $regexMode, bool $exactMatch): string
+    private function prepareKeyword(string $keyword, bool $regexMode): string
     {
         if ($regexMode) {
-            return '/' . str_replace('/', '\\/', $keyword) . '/iu';
+            return Utils::regex($keyword);
         }
 
-        if ($exactMatch) {
-            return mb_strtolower(trim($keyword), 'UTF-8');
-        }
-
-        return mb_strtolower($keyword, 'UTF-8');
+        return Utils::foldCase(Utils::normalizeWhitespace($keyword));
     }
 
     private function matchKeyword(string $text, string $preparedKeyword, bool $regexMode, bool $exactMatch): bool
@@ -617,10 +641,10 @@ final class Scanner
         }
 
         if ($exactMatch) {
-            return mb_strtolower(trim($text), 'UTF-8') === $preparedKeyword;
+            return Utils::foldCase($text) === $preparedKeyword;
         }
 
-        return str_contains(mb_strtolower($text, 'UTF-8'), $preparedKeyword);
+        return str_contains(Utils::foldCase($text), $preparedKeyword);
     }
 
     private function xpathLiteral(string $value): string

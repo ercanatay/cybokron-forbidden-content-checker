@@ -8,6 +8,7 @@ use ForbiddenChecker\Domain\Analytics\TrendService;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
+use ForbiddenChecker\Support\Utils;
 use PDO;
 
 final class ScanService
@@ -37,6 +38,10 @@ final class ScanService
             throw new \RuntimeException('At least one target is required.');
         }
 
+        if (isset($payload['scanProfileId'])) {
+            $payload += $this->loadProfileOptions((int) $payload['scanProfileId']);
+        }
+
         [$keywords, $excludeKeywords] = $this->resolveKeywords($payload);
         if (count($keywords) === 0) {
             throw new \RuntimeException('At least one keyword is required after exclusions.');
@@ -47,11 +52,20 @@ final class ScanService
             $keywordMode = 'exact';
         }
 
+        if ($keywordMode === 'regex') {
+            foreach ($keywords as $keyword) {
+                if (!Utils::isValidRegex($keyword)) {
+                    throw new \RuntimeException('Invalid regular expression: ' . $keyword);
+                }
+            }
+        }
+
         $options = [
             'keyword_mode' => $keywordMode,
             'exact_match' => (bool) ($payload['exactMatch'] ?? false),
-            'max_pages' => max(1, min(10, (int) ($payload['maxPages'] ?? 3))),
-            'max_results_per_keyword' => max(1, min(50, (int) ($payload['maxResultsPerKeyword'] ?? 5))),
+            // null: use the configured defaults
+            'max_pages' => isset($payload['maxPages']) ? max(1, min(10, (int) $payload['maxPages'])) : null,
+            'max_results_per_keyword' => isset($payload['maxResultsPerKeyword']) ? max(1, min(50, (int) $payload['maxResultsPerKeyword'])) : null,
             'baseline_scan_job_id' => isset($payload['baselineScanJobId']) ? (int) $payload['baselineScanJobId'] : null,
             'scan_profile_id' => isset($payload['scanProfileId']) ? (int) $payload['scanProfileId'] : null,
         ];
@@ -87,7 +101,10 @@ final class ScanService
 
         $this->pdo->commit();
 
-        $this->queueService->enqueue($scanJobId);
+        // Synchronous jobs are processed by the caller; queueing them would let the worker claim them too.
+        if (!($payload['sync'] ?? false)) {
+            $this->queueService->enqueue($scanJobId);
+        }
 
         return $this->getScanJob($scanJobId) ?? [];
     }
@@ -148,6 +165,9 @@ final class ScanService
             'started_at' => gmdate('Y-m-d H:i:s'),
         ]);
 
+        // Drop partial output of an interrupted run before starting over.
+        $this->pdo->prepare('DELETE FROM scan_results WHERE scan_job_id = :id')->execute([':id' => $scanJobId]);
+
         // Worker processes are long-lived; reset per-job caches to avoid stale policy/rule data.
         $this->domainPoliciesCache = null;
         $this->scanner->clearRuntimeCaches();
@@ -159,6 +179,15 @@ final class ScanService
         $targetsStmt->execute([':scan_job_id' => $scanJobId]);
         $targets = $targetsStmt->fetchAll() ?: [];
 
+        // Keeps recoverStaleJobs() from re-queueing a job that is still being processed.
+        $lastBeat = time();
+        $heartbeat = function () use ($scanJobId, &$lastBeat): void {
+            if (time() - $lastBeat >= 10) {
+                $lastBeat = time();
+                $this->pdo->prepare("UPDATE scan_jobs SET updated_at = datetime('now') WHERE id = :id")->execute([':id' => $scanJobId]);
+            }
+        };
+
         $summary = [
             'completed' => 0,
             'partial' => 0,
@@ -168,6 +197,10 @@ final class ScanService
         ];
 
         foreach ($targets as $targetRow) {
+            if ($this->isCancelled($scanJobId)) {
+                break;
+            }
+
             $normalizedTarget = (string) ($targetRow['normalized_target'] ?? '');
             $baseUrl = $this->urlNormalizer->baseUrl($normalizedTarget);
             $domain = $baseUrl ? (string) parse_url($baseUrl, PHP_URL_HOST) : '';
@@ -184,7 +217,7 @@ final class ScanService
                 continue;
             }
 
-            $scan = $this->scanner->scanTarget($normalizedTarget, $keywords, $options);
+            $scan = $this->scanner->scanTarget($normalizedTarget, $keywords, $options, $heartbeat);
             $status = (string) ($scan['status'] ?? 'failed');
 
             if ($status === 'failed') {
@@ -247,7 +280,7 @@ final class ScanService
 
         $update = $this->pdo->prepare(
             "UPDATE scan_jobs
-             SET status = :status,
+             SET status = CASE WHEN status = 'cancelled' THEN status ELSE :status END,
                  completed_count = :completed_count,
                  partial_count = :partial_count,
                  failed_count = :failed_count,
@@ -269,7 +302,7 @@ final class ScanService
 
         $finalJob = $this->getScanJob($scanJobId) ?? [];
         $this->notificationService->notifyScanCompleted($scanJobId, [
-            'status' => $finalStatus,
+            'status' => $finalJob['status'] ?? $finalStatus,
             'summary' => $summary,
         ]);
 
@@ -303,6 +336,14 @@ final class ScanService
     public function trend(string $period): array
     {
         return $this->trendService->trendBy($period);
+    }
+
+    private function isCancelled(int $scanJobId): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT status FROM scan_jobs WHERE id = :id');
+        $stmt->execute([':id' => $scanJobId]);
+
+        return $stmt->fetchAll(PDO::FETCH_COLUMN) === ['cancelled'];
     }
 
     private function updateJobStatus(int $scanJobId, string $status, array $extra = []): void
@@ -373,6 +414,27 @@ final class ScanService
     }
 
     /**
+     * Scan settings stored in a profile; values in the request take precedence.
+     *
+     * @return array<string, mixed>
+     */
+    private function loadProfileOptions(int $profileId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT options_json FROM scan_profiles WHERE id = :id');
+        $stmt->execute([':id' => $profileId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        if (count($rows) === 0) {
+            throw new \RuntimeException('Scan profile not found.');
+        }
+
+        $options = json_decode((string) $rows[0], true);
+
+        return is_array($options)
+            ? array_intersect_key($options, array_flip(['keywordMode', 'exactMatch', 'maxPages', 'maxResultsPerKeyword']))
+            : [];
+    }
+
+    /**
      * @return array{0: array<int, string>, 1: array<int, string>}
      */
     private function resolveKeywords(array $payload): array
@@ -416,7 +478,7 @@ final class ScanService
             }
         }
 
-        $payloadKeywords = $payload['keywords'] ?? ['casino'];
+        $payloadKeywords = $payload['keywords'] ?? (count($keywords) + count($excludeKeywords) > 0 ? [] : ['casino']);
         if (is_string($payloadKeywords)) {
             $payloadKeywords = explode(',', $payloadKeywords);
         }
@@ -558,7 +620,7 @@ final class ScanService
             return false;
         }
 
-        return strtotime((string) $row['open_until']) > time();
+        return strtotime($row['open_until'] . ' UTC') > time();
     }
 
     private function recordDomainFailure(string $domain): void

@@ -11,6 +11,7 @@ final class SitemapDiscovery
 {
     private const MAX_URLS = 500;
     private const MAX_DEPTH = 2;
+    private const MAX_REDIRECTS = 5;
 
     public function __construct(
         private readonly SsrfGuard $ssrfGuard,
@@ -117,7 +118,7 @@ final class SitemapDiscovery
         }
     }
 
-    private function fetchUrl(string $url): ?string
+    private function fetchUrl(string $url, int $redirects = 0): ?string
     {
         try {
             $resolved = $this->ssrfGuard->validateAndResolve($url);
@@ -130,7 +131,8 @@ final class SitemapDiscovery
         curl_setopt_array($ch, [
             CURLOPT_URL => $url,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_FOLLOWLOCATION => false, // Followed below so every hop passes the SSRF guard
+            CURLOPT_ENCODING => '',
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_CONNECTTIMEOUT => min(8, $this->timeout),
             CURLOPT_USERAGENT => 'CybokronForbiddenContentChecker/3.2 SitemapDiscovery',
@@ -141,10 +143,16 @@ final class SitemapDiscovery
 
         $body = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $location = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
         $errno = curl_errno($ch);
         curl_close($ch);
 
-        if ($body === false || $errno !== 0 || $status < 200 || $status >= 400) {
+        // WordPress core redirects /sitemap.xml to /wp-sitemap.xml.
+        if ($errno === 0 && $status >= 300 && $status < 400 && $location !== '' && $redirects < self::MAX_REDIRECTS) {
+            return $this->fetchUrl($location, $redirects + 1);
+        }
+
+        if ($body === false || $errno !== 0 || $status < 200 || $status >= 300) {
             return null;
         }
 

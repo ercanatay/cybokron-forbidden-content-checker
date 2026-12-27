@@ -42,7 +42,7 @@ final class ScheduleService
         }
 
         if (!$this->isValidCron($cron)) {
-            throw new \RuntimeException('Invalid cron expression. Use: daily, weekly, monthly, or a 5-part cron expression.');
+            throw new \RuntimeException('Invalid cron expression. Use: hourly, daily, weekly, monthly, or a 5-part cron expression.');
         }
 
         $nextRun = $this->calculateNextRun($cron);
@@ -124,7 +124,9 @@ final class ScheduleService
         foreach ($schedules as $schedule) {
             try {
                 $result = $this->executeSingleSchedule($schedule);
-                $results[] = $result;
+                if ($result !== null) {
+                    $results[] = $result;
+                }
             } catch (\Throwable $e) {
                 $this->logger->error('Scheduled scan failed: ' . $e->getMessage(), [
                     'schedule_id' => $schedule['id'] ?? 0,
@@ -142,9 +144,9 @@ final class ScheduleService
 
     /**
      * @param array<string, mixed> $schedule
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null null when another scheduler process has taken this run
      */
-    private function executeSingleSchedule(array $schedule): array
+    private function executeSingleSchedule(array $schedule): ?array
     {
         $scheduleId = (int) ($schedule['id'] ?? 0);
         $userId = (int) ($schedule['created_by'] ?? 0);
@@ -154,25 +156,38 @@ final class ScheduleService
         $options = json_decode((string) ($schedule['options_json'] ?? '{}'), true) ?: [];
         $cron = (string) ($schedule['schedule_cron'] ?? 'daily');
 
+        // Advance next_run_at before scanning: a scan may outlast the scheduler interval, and a
+        // failing schedule must wait for its next slot instead of being retried on every tick.
+        $claim = $this->pdo->prepare(
+            "UPDATE scheduled_scans
+             SET next_run_at = :next_run_at, updated_at = datetime('now')
+             WHERE id = :id AND is_active = 1 AND next_run_at = :due_at"
+        );
+        $claim->execute([
+            ':next_run_at' => $this->calculateNextRun($cron),
+            ':id' => $scheduleId,
+            ':due_at' => (string) ($schedule['next_run_at'] ?? ''),
+        ]);
+        if ($claim->rowCount() !== 1) {
+            return null;
+        }
+
         $job = $this->scanService->createScanJob($userId, [
             'targets' => $targets,
             'keywords' => $keywords,
             'excludeKeywords' => $excludeKeywords,
-            'sync' => true,
             ...$options,
+            'sync' => true,
         ]);
 
         $job = $this->scanService->processScanJob((int) $job['id'], 'scheduler');
 
-        $nextRun = $this->calculateNextRun($cron);
-
         $update = $this->pdo->prepare(
             "UPDATE scheduled_scans
-             SET last_run_at = datetime('now'), next_run_at = :next_run_at, last_scan_job_id = :job_id, updated_at = datetime('now')
+             SET last_run_at = datetime('now'), last_scan_job_id = :job_id, updated_at = datetime('now')
              WHERE id = :id"
         );
         $update->execute([
-            ':next_run_at' => $nextRun,
             ':job_id' => (int) $job['id'],
             ':id' => $scheduleId,
         ]);
@@ -196,9 +211,7 @@ final class ScheduleService
             return true;
         }
 
-        // Basic 5-part cron validation: minute hour day month weekday
-        $parts = preg_split('/\s+/', trim($cron));
-        return is_array($parts) && count($parts) === 5;
+        return CronExpression::parse($cron)?->nextRun(time()) !== null;
     }
 
     private function calculateNextRun(string $cron): string
@@ -215,8 +228,7 @@ final class ScheduleService
             case 'monthly':
                 return gmdate('Y-m-d H:i:s', $now + 2592000);
             default:
-                // For custom cron: approximate next run as 1 hour
-                return gmdate('Y-m-d H:i:s', $now + 3600);
+                return gmdate('Y-m-d H:i:s', CronExpression::parse($cron)?->nextRun($now) ?? $now + 3600);
         }
     }
 

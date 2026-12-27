@@ -28,6 +28,9 @@ final class UrlNormalizer
         }
 
         $host = strtolower((string) $parts['host']);
+        if (preg_match('/^(?:\[[0-9a-f:.]+\]|[\p{L}\p{N}\p{M}._-]+)$/u', $host) !== 1) {
+            return null;
+        }
         $port = isset($parts['port']) ? (int) $parts['port'] : null;
         $path = $this->normalizePath((string) ($parts['path'] ?? '/'));
         $query = isset($parts['query']) ? (string) $parts['query'] : '';
@@ -80,6 +83,11 @@ final class UrlNormalizer
             return $this->normalizeInput($scheme . ':' . $link);
         }
 
+        // mailto:, tel:, data: and other non-HTTP schemes are not pages.
+        if (preg_match('~^[a-z][a-z0-9+.-]*:~i', $link) === 1) {
+            return null;
+        }
+
         $base = parse_url($baseUrl);
         if (!is_array($base) || empty($base['host'])) {
             return null;
@@ -102,10 +110,11 @@ final class UrlNormalizer
             return $this->normalizeInput($origin . $link);
         }
 
-        $dir = rtrim(str_replace('\\', '/', dirname($basePath)), '/');
-        if ($dir === '' || $dir === '.') {
-            $dir = '';
+        if ($link[0] === '?') {
+            return $this->normalizeInput($origin . $basePath . $link);
         }
+
+        $dir = substr($basePath, 0, (int) strrpos($basePath, '/'));
 
         return $this->normalizeInput($origin . '/' . ltrim($dir . '/' . $link, '/'));
     }
@@ -126,6 +135,7 @@ final class UrlNormalizer
             $stack[] = rawurlencode(rawurldecode($segment));
         }
 
-        return '/' . implode('/', $stack);
+        // Keep a trailing slash: it is part of the URL and decides how relative links resolve.
+        return '/' . implode('/', $stack) . ($stack !== [] && str_ends_with($path, '/') ? '/' : '');
     }
 }

@@ -41,6 +41,28 @@ final class Utils
         return $secret;
     }
 
+    /**
+     * Case folding for keyword matching. Lower-casing turns "İ" into "i" plus a combining
+     * dot, and Turkish text mixes "I"/"ı"/"i"; all of them compare as "i".
+     */
+    public static function foldCase(string $input): string
+    {
+        return str_replace(["i\u{0307}", 'ı'], 'i', mb_strtolower($input, 'UTF-8'));
+    }
+
+    /**
+     * Wraps a user supplied pattern; a control character as delimiter needs no escaping.
+     */
+    public static function regex(string $pattern): string
+    {
+        return "\x01" . $pattern . "\x01iu";
+    }
+
+    public static function isValidRegex(string $pattern): bool
+    {
+        return @preg_match(self::regex($pattern), '') !== false;
+    }
+
     public static function normalizeWhitespace(string $input): string
     {
         return trim((string) preg_replace('/\s+/u', ' ', $input));

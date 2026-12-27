@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Domain\Scan;
 
+use ForbiddenChecker\Support\Utils;
+
 final class ResultScorer
 {
     public function score(string $keyword, string $title, string $url, bool $regexMode): int
     {
         $score = 40;
 
-        if (str_contains(mb_strtolower($title, 'UTF-8'), mb_strtolower($keyword, 'UTF-8'))) {
+        if (str_contains(Utils::foldCase($title), Utils::foldCase($keyword))) {
             $score += 30;
         }
 
-        if (str_contains(mb_strtolower($url, 'UTF-8'), mb_strtolower($keyword, 'UTF-8'))) {
+        if (str_contains(Utils::foldCase($url), Utils::foldCase($keyword))) {
             $score += 15;
         }
 

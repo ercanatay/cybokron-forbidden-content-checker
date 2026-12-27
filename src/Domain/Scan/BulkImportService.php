@@ -46,7 +46,9 @@ final class BulkImportService
             }
 
             $normalized = $this->urlNormalizer->normalizeInput($line);
-            if ($normalized === null) {
+            // Bare words are CSV headers or labels, not domains.
+            $isBareWord = !str_contains($line, '.') && !str_contains($line, '://');
+            if ($normalized === null || $isBareWord) {
                 $skipped++;
                 continue;
             }
@@ -71,7 +73,10 @@ final class BulkImportService
     private function detectFormat(string $content): string
     {
         $firstLine = strtok($content, "\n") ?: '';
-        if (str_contains($firstLine, ',') && !str_contains($firstLine, '://')) {
+        // A comma may be part of a URL's path or query, but never of its host.
+        if (str_contains($firstLine, ',')
+            && (!str_contains($firstLine, '://') || preg_match('~^"|://[^/?#]*,|,\s*"?https?://~i', $firstLine) === 1)
+        ) {
             return 'csv';
         }
         return 'text';
@@ -91,7 +96,7 @@ final class BulkImportService
                 continue;
             }
 
-            $fields = str_getcsv($line);
+            $fields = str_getcsv($line, ',', '"', '');
             foreach ($fields as $field) {
                 $field = trim((string) $field);
                 if ($field !== '') {

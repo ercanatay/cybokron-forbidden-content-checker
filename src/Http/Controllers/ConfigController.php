@@ -83,7 +83,7 @@ final class ConfigController extends ApiController
         $pattern = trim((string) ($payload['pattern'] ?? ''));
         $scopeDomain = trim((string) ($payload['scopeDomain'] ?? ''));
 
-        if ($name === '' || $pattern === '') {
+        if ($name === '' || $pattern === '' || !Utils::isValidRegex($pattern)) {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
             return;
         }

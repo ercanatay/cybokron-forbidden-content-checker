@@ -48,10 +48,11 @@ switch ($action) {
         echo "[" . gmdate('Y-m-d H:i:s') . "] Completed: " . count($results) . " schedule(s) processed.\n";
         foreach ($results as $r) {
             echo sprintf(
-                "  Schedule #%d => Scan Job #%d (%s)\n",
+                "  Schedule #%d => Scan Job #%d (%s)%s\n",
                 (int) ($r['schedule_id'] ?? 0),
                 (int) ($r['scan_job_id'] ?? 0),
-                (string) ($r['status'] ?? 'unknown')
+                (string) ($r['status'] ?? 'unknown'),
+                isset($r['error']) ? ': ' . $r['error'] : ''
             );
         }
         break;
