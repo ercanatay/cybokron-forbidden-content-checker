@@ -1,0 +1,12 @@
+# Secrets, data and history must not become part of the image.
+.env
+.env.*
+!.env.example
+storage
+.fcc-update-*
+.git
+.github
+.Jules
+**/*.log
+**/*.sqlite
+docs
