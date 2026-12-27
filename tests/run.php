@@ -58,6 +58,7 @@ $tests = [
     ForbiddenChecker\Tests\ScheduleServiceTest::class,
     ForbiddenChecker\Tests\DashboardServiceTest::class,
     ForbiddenChecker\Tests\CronExpressionTest::class,
+    ForbiddenChecker\Tests\SafeHttpClientTest::class,
     ForbiddenChecker\Tests\ScanPipelineTest::class,
     ForbiddenChecker\Tests\ReportExporterTest::class,
     ForbiddenChecker\Tests\ConcurrencyTest::class,

@@ -32,6 +32,7 @@ use ForbiddenChecker\Infrastructure\Queue\QueueService;
 use ForbiddenChecker\Infrastructure\Security\Credentials;
 use ForbiddenChecker\Infrastructure\Security\CsrfTokenManager;
 use ForbiddenChecker\Infrastructure\Security\RateLimiter;
+use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
 use ForbiddenChecker\Infrastructure\Update\CommandRunner;
 use ForbiddenChecker\Infrastructure\Update\GitHubReleaseClient;
@@ -93,16 +94,14 @@ final class App
         $this->userService = new UserService($this->db->pdo(), $this->authService);
 
         $urlNormalizer = new UrlNormalizer();
-        $ssrfGuard = new SsrfGuard((bool) $config['allow_private_network']);
+        $httpClient = new SafeHttpClient(new SsrfGuard((bool) $config['allow_private_network']), (int) $config['request_timeout']);
         $scanService = new ScanService(
             $this->db->pdo(),
             new Scanner(
                 $urlNormalizer,
                 new ResultScorer(),
                 new SuppressionService($this->db->pdo()),
-                $ssrfGuard,
-                $this->logger,
-                (int) $config['request_timeout'],
+                $httpClient,
                 (int) $config['max_retries'],
                 (int) $config['max_pages'],
                 (int) $config['max_results_per_keyword']
@@ -123,7 +122,7 @@ final class App
 
         $this->tagService = new TagService($this->db->pdo());
         $this->scheduleService = new ScheduleService($this->db->pdo(), $this->scanService, $this->logger);
-        $this->sitemapDiscovery = new SitemapDiscovery($ssrfGuard, $urlNormalizer, $this->logger, (int) $config['request_timeout']);
+        $this->sitemapDiscovery = new SitemapDiscovery($httpClient, $urlNormalizer, $this->logger);
         $this->bulkImportService = new BulkImportService($urlNormalizer);
         $this->dashboardService = new DashboardService($this->db->pdo());
 
