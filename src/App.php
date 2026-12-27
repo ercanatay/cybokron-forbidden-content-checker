@@ -113,7 +113,7 @@ final class App
             new Scanner(
                 $urlNormalizer,
                 new ResultScorer(),
-                new SuppressionService($this->db->pdo()),
+                new SuppressionService($this->db->pdo(), $this->logger),
                 $httpClient,
                 (int) $config['max_retries'],
                 (int) $config['max_pages'],

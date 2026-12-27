@@ -42,6 +42,7 @@ final class TokenScopeTest extends TestCase
         'DELETE /api/v1/domain-policies/{id}' => 'admin:write',
         'GET /api/v1/suppression-rules' => 'scan:read',
         'POST /api/v1/suppression-rules' => 'scan:write',
+        'POST /api/v1/suppression-rules/{id}/toggle' => 'scan:write',
         'GET /api/v1/scan-profiles' => 'scan:read',
         'POST /api/v1/scan-profiles' => 'scan:write',
         'GET /api/v1/keyword-sets' => 'scan:read',

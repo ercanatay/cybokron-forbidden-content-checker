@@ -28,6 +28,7 @@ final class ScanController extends ApiController
         try {
             $sync = (bool) ($payload['sync'] ?? false);
             $job = $this->app->scan()->createScanJob((int) $user['id'], $payload, $sync);
+            $this->audit($user, 'scan.created', ['id' => (int) $job['id'], 'targets' => (int) $job['target_count']]);
 
             if ($sync) {
                 $job = $this->app->scan()->processScanJob((int) $job['id'], 'api-sync');
@@ -82,7 +83,7 @@ final class ScanController extends ApiController
         $scanId = (int) ($params['id'] ?? 0);
         Response::envelopeSuccess([
             'scanId' => $scanId,
-            'results' => $this->app->scan()->getScanResults($scanId),
+            'results' => $this->app->scan()->getScanResults($scanId, $request->query('includeSuppressed') === '1'),
         ]);
     }
 
@@ -166,6 +167,8 @@ final class ScanController extends ApiController
             );
             return;
         }
+
+        $this->audit($user, 'scan.cancelled', ['id' => $scanId]);
 
         Response::envelopeSuccess([
             'scanId' => $scanId,

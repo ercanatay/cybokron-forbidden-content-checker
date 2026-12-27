@@ -142,14 +142,18 @@ final class ScanService
     }
 
     /**
+     * Targets without a match have one row with empty match columns; "suppressed_matches" tells
+     * how many matches of the target were hidden.
+     *
      * @return array<int, array<string, mixed>>
      */
-    public function getScanResults(int $scanJobId): array
+    public function getScanResults(int $scanJobId, bool $includeSuppressed = false): array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT sr.*, sm.keyword, sm.title, sm.url, sm.source, sm.severity, sm.is_suppressed
+            "SELECT sr.*, sm.keyword, sm.title, sm.url, sm.source, sm.severity, sm.is_suppressed,
+                    (SELECT COUNT(*) FROM scan_matches h WHERE h.scan_result_id = sr.id AND h.is_suppressed = 1) AS suppressed_matches
              FROM scan_results sr
-             LEFT JOIN scan_matches sm ON sm.scan_result_id = sr.id
+             LEFT JOIN scan_matches sm ON sm.scan_result_id = sr.id" . ($includeSuppressed ? '' : ' AND sm.is_suppressed = 0') . "
              WHERE sr.scan_job_id = :scan_job_id
              ORDER BY sr.id ASC, sm.id ASC"
         );
@@ -206,6 +210,7 @@ final class ScanService
             'failed' => 0,
             'cancelled' => 0,
             'matches' => 0,
+            'suppressed' => 0,
         ];
 
         foreach ($targets as $targetRow) {
@@ -273,6 +278,10 @@ final class ScanService
             }
 
             $summary['matches'] += $matchCount;
+            foreach ($scan['suppressed_matches'] ?? [] as $match) {
+                $this->insertMatch($scanResultId, $match);
+                $summary['suppressed']++;
+            }
             if (isset($summary[$status])) {
                 $summary[$status]++;
             } else {
@@ -299,6 +308,7 @@ final class ScanService
                  failed_count = :failed_count,
                  cancelled_count = :cancelled_count,
                  match_count = :match_count,
+                 suppressed_count = :suppressed_count,
                  finished_at = datetime('now'),
                  updated_at = datetime('now')
              WHERE id = :id"
@@ -310,6 +320,7 @@ final class ScanService
             ':failed_count' => $summary['failed'],
             ':cancelled_count' => $summary['cancelled'],
             ':match_count' => $summary['matches'],
+            ':suppressed_count' => $summary['suppressed'],
             ':id' => $scanJobId,
         ]);
 

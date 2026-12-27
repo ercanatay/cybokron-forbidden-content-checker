@@ -18,8 +18,11 @@ final class Scanner
     /** Titles and links come from the scanned site and are stored. */
     private const MAX_TITLE_LENGTH = 1000;
     private const MAX_URL_LENGTH = 4000;
+    private const REGEX_ERROR = 'regex_runtime_error';
 
     private ?Closure $heartbeat = null;
+    /** Whether a regular expression gave up on a text since it was last reset */
+    private bool $regexFailed = false;
 
     public function __construct(
         private readonly UrlNormalizer $urlNormalizer,
@@ -89,6 +92,7 @@ final class Scanner
                 continue;
             }
 
+            $this->regexFailed = false;
             $keywordMatches = $isPage
                 ? $this->scanGeneric($normalized, $keyword, $regexMode, $exactMatch, $maxResults, $fetchDetails, $allErrors)
                 : [];
@@ -107,6 +111,10 @@ final class Scanner
                 $keywordMatches = array_merge($keywordMatches, $homeFallback);
             }
 
+            if ($this->regexFailed) {
+                $allErrors[] = ['code' => self::REGEX_ERROR, 'message' => 'The regular expression is too complex for a text of this site, so matches may be missing: ' . $keyword];
+            }
+
             $unique = [];
             foreach ($keywordMatches as $match) {
                 $signature = strtolower((string) $match['url']) . '|' . strtolower($keyword);
@@ -116,22 +124,19 @@ final class Scanner
         }
 
         $matches = array_values($allMatches);
-        $suppressedCount = 0;
         foreach ($matches as &$match) {
-            $suppressed = $this->suppressionService->isSuppressed((string) $match['title'], (string) $match['url'], (string) parse_url($baseUrl, PHP_URL_HOST));
-            if ($suppressed) {
-                $suppressedCount++;
-            }
-            $match['suppressed'] = $suppressed;
+            $match['suppressed'] = $this->suppressionService->isSuppressed((string) $match['title'], (string) $match['url'], (string) parse_url($baseUrl, PHP_URL_HOST));
             $match['title'] = mb_substr((string) $match['title'], 0, self::MAX_TITLE_LENGTH, 'UTF-8');
             $match['url'] = mb_substr((string) $match['url'], 0, self::MAX_URL_LENGTH, 'UTF-8');
         }
         unset($match);
 
-        $effectiveMatches = array_values(array_filter($matches, static fn (array $m): bool => ($m['suppressed'] ?? false) !== true));
+        $effectiveMatches = array_values(array_filter($matches, static fn (array $m): bool => !$m['suppressed']));
 
         $status = 'completed';
-        if (count($allErrors) > 0 && count($effectiveMatches) > 0) {
+        // A regex error says nothing about the site, which has answered.
+        $onlyRegexErrors = array_unique(array_column($allErrors, 'code')) === [self::REGEX_ERROR];
+        if (count($allErrors) > 0 && (count($effectiveMatches) > 0 || $onlyRegexErrors)) {
             $status = 'partial';
         } elseif (count($allErrors) > 0 && count($effectiveMatches) === 0) {
             $status = 'failed';
@@ -142,7 +147,7 @@ final class Scanner
             'target' => $target,
             'base_url' => $baseUrl,
             'matches' => $effectiveMatches,
-            'suppressed_matches' => $suppressedCount,
+            'suppressed_matches' => array_values(array_filter($matches, static fn (array $m): bool => $m['suppressed'])),
             'errors' => $allErrors,
             'fetch_details' => $fetchDetails,
         ];
@@ -478,7 +483,11 @@ final class Scanner
     private function matchKeyword(string $text, string $preparedKeyword, bool $regexMode, bool $exactMatch): bool
     {
         if ($regexMode) {
-            return @preg_match($preparedKeyword, $text) === 1;
+            $result = @preg_match($preparedKeyword, $text);
+            // false: a limit of PCRE was reached. That is not the same as "no match".
+            $this->regexFailed = $this->regexFailed || $result === false;
+
+            return $result === 1;
         }
 
         if ($exactMatch) {

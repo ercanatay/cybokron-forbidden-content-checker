@@ -79,6 +79,19 @@ final class HttpApiTest extends TestCase
         $this->assertSame(200, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
         $this->assertSame(404, $this->request('DELETE', '/api/v1/domain-policies/' . $policy['id'], null, $session)['status']);
 
+        // Broad rules would make every site look clean; changes leave a trace.
+        foreach (['.', 'https?://', 'broken('] as $pattern) {
+            $this->assertSame(422, $this->request('POST', '/api/v1/suppression-rules', ['name' => 'x', 'pattern' => $pattern], $session)['status'], $pattern);
+        }
+        $rule = $this->request('POST', '/api/v1/suppression-rules', ['name' => 'x', 'pattern' => 'royale', 'scopeDomain' => 'https://Example.com/'], $session)['json']['data']['id'];
+        $this->assertSame(200, $this->request('POST', '/api/v1/suppression-rules/' . $rule . '/toggle', ['active' => false], $session)['status']);
+        $rules = $this->request('GET', '/api/v1/suppression-rules', null, $session)['json']['data']['items'];
+        $this->assertSame([0, 'example.com'], [(int) $rules[0]['is_active'], $rules[0]['scope_domain']]);
+        $this->assertSame(404, $this->request('POST', '/api/v1/suppression-rules/999/toggle', ['active' => false], $session)['status']);
+        $events = (new Database($dbPath))->pdo()->query('SELECT DISTINCT event FROM audit_logs')->fetchAll(\PDO::FETCH_COLUMN);
+        $expected = ['scan.created', 'scan.cancelled', 'domain_policy.created', 'domain_policy.deleted', 'suppression_rule.created', 'suppression_rule.toggled'];
+        $this->assertSame([], array_values(array_diff($expected, $events)), 'Changes must be recorded.');
+
         // Limits are named; an oversized body is not even parsed.
         foreach ([['sync' => true, 'field' => 'syncChecks', 'count' => 51], ['sync' => false, 'field' => 'targets', 'count' => 1001]] as $case) {
             $targets = array_map(static fn (int $i): string => "t$i.example", range(1, $case['count']));

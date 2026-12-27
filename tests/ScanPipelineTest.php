@@ -8,6 +8,7 @@ use ForbiddenChecker\App;
 use ForbiddenChecker\Config;
 use ForbiddenChecker\Domain\Scan\DomainPolicy;
 use ForbiddenChecker\Domain\Scan\LimitExceededException;
+use ForbiddenChecker\Domain\Scan\SuppressionService;
 
 /**
  * Runs the real scan, schedule, sitemap and webhook code against a local fixture site.
@@ -31,6 +32,8 @@ final class ScanPipelineTest extends TestCase
         $this->testPageTargets();
         $this->testBlockedSiteIsNotReportedClean();
         $this->testInvalidRegexIsRejected();
+        $this->testRegexLimitIsNoCleanResult();
+        $this->testSuppressedMatchesAreKept();
         $this->testCancellationAndRecovery();
         $this->testOversizedAnswerEndsTheJob();
         $this->testJobIsGivenUpAfterRepeatedInterruptions();
@@ -96,6 +99,43 @@ final class ScanPipelineTest extends TestCase
     private function testInvalidRegexIsRejected(): void
     {
         $this->assertThrows(fn () => $this->scan(['keywords' => ['cas(ino'], 'keywordMode' => 'regex']), 'Invalid regular expression: cas(ino');
+    }
+
+    private function testRegexLimitIsNoCleanResult(): void
+    {
+        file_put_contents($this->tmpDir() . '/long-title', '1');
+        $regex = ['keywords' => ['(a+)+b|casino'], 'keywordMode' => 'regex'];
+        $scan = $this->scan($regex);
+        $rows = $this->app->scan()->getScanResults((int) $scan['id']);
+        $this->assertSame(['partial', 'regex_runtime_error'], [$scan['status'], $rows[0]['error_code']], 'A text that could not be checked is not clean.');
+
+        // A rule that cannot be checked must not hide anything, and is reported.
+        $this->app->pdo()->exec("INSERT INTO suppression_rules (id, name, pattern, is_active, created_by, created_at) VALUES (1, 'complex', '(a+)+b|zzz', 1, 1, '')");
+        $scan = $this->scan(['keywords' => ['casino']]);
+        $this->assertSame([1, 0], [(int) $scan['match_count'], (int) $scan['suppressed_count']]);
+        $this->assertTrue(str_contains((string) file_get_contents($this->app->config()['log_file']), 'A suppression rule could not be checked.'));
+        $this->app->pdo()->exec('DELETE FROM suppression_rules');
+        unlink($this->tmpDir() . '/long-title');
+    }
+
+    private function testSuppressedMatchesAreKept(): void
+    {
+        $this->app->pdo()->exec("INSERT INTO suppression_rules (id, name, pattern, scope_domain, is_active, created_by, created_at) VALUES
+            (1, 'item 1', 'item 1\$', 'http://127.0.0.1/', 1, 1, ''), (2, 'other site', 'item', 'other.example', 1, 1, '')");
+        $scan = $this->scan(['keywords' => ['item']]);
+        $this->assertSame([4, 1], [(int) $scan['match_count'], (int) $scan['suppressed_count']], 'The summary must tell how many matches were hidden.');
+
+        $visible = $this->app->scan()->getScanResults((int) $scan['id']);
+        $this->assertSame([4, 1], [count($visible), (int) $visible[0]['suppressed_matches']]);
+        $this->assertSame([1], array_values(array_filter(array_column($this->app->scan()->getScanResults((int) $scan['id'], true), 'is_suppressed'))), 'The hidden match itself must be stored.');
+        $this->app->pdo()->exec('DELETE FROM suppression_rules');
+
+        foreach (['.', '.*', 'a*', '\w', 'https?://', '^http', '/', 'e|\d'] as $pattern) {
+            $this->assertTrue(SuppressionService::isTooBroad($pattern), $pattern);
+        }
+        foreach (['casino', 'example\.com', '^Casino Royale', '/blog/\d+'] as $pattern) {
+            $this->assertSame(false, SuppressionService::isTooBroad($pattern), $pattern);
+        }
     }
 
     private function testCancellationAndRecovery(): void
@@ -406,6 +446,7 @@ final class ScanPipelineTest extends TestCase
             echo '</sitemapindex>';
             return;
         }
+        if (is_file($dir . '/long-title') && \$path === '/') { echo '<a href="/x">' . str_repeat('a', 5000) . ' casino</a>'; return; }
         if (is_file($dir . '/blocked')) { http_response_code(403); echo 'Forbidden'; return; }
         if (\$path === '/webhook') { file_put_contents($webhookLog, file_get_contents('php://input')); return; }
         if (\$path === '/sitemap.xml') { header('Location: /wp-sitemap.xml', true, 302); return; }

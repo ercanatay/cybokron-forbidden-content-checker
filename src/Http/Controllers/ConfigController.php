@@ -7,6 +7,7 @@ namespace ForbiddenChecker\Http\Controllers;
 use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Domain\Scan\DomainPolicy;
 use ForbiddenChecker\Domain\Scan\LimitExceededException;
+use ForbiddenChecker\Domain\Scan\SuppressionService;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Support\Utils;
@@ -55,7 +56,10 @@ final class ConfigController extends ApiController
             ':created_by' => (int) $user['id'],
         ]);
 
-        Response::envelopeSuccess(['id' => (int) $this->app->pdo()->lastInsertId(), 'domain' => $domain], [], 201);
+        $id = (int) $this->app->pdo()->lastInsertId();
+        $this->audit($user, 'domain_policy.created', ['id' => $id, 'listType' => $listType, 'domain' => $domain]);
+
+        Response::envelopeSuccess(['id' => $id, 'domain' => $domain], [], 201);
     }
 
     /**
@@ -73,12 +77,15 @@ final class ConfigController extends ApiController
             return;
         }
 
-        $stmt = $this->app->pdo()->prepare('DELETE FROM domain_policies WHERE id = :id');
+        $stmt = $this->app->pdo()->prepare('DELETE FROM domain_policies WHERE id = :id RETURNING id, list_type AS listType, domain');
         $stmt->execute([':id' => (int) ($params['id'] ?? 0)]);
-        if ($stmt->rowCount() === 0) {
+        $deleted = $stmt->fetchAll()[0] ?? null;
+        if ($deleted === null) {
             Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
             return;
         }
+
+        $this->audit($user, 'domain_policy.deleted', $deleted);
 
         Response::envelopeSuccess(['deleted' => true]);
     }
@@ -111,8 +118,16 @@ final class ConfigController extends ApiController
         $pattern = trim((string) ($payload['pattern'] ?? ''));
         $scopeDomain = trim((string) ($payload['scopeDomain'] ?? ''));
 
-        if ($name === '' || $pattern === '' || !Utils::isValidRegex($pattern)) {
-            Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
+        $scope = $scopeDomain === '' ? null : DomainPolicy::hostOf($scopeDomain);
+        $problem = match (true) {
+            $name === '' => ['name' => 'required'],
+            $pattern === '' || !Utils::isValidRegex($pattern) => ['pattern' => 'invalid_regex'],
+            SuppressionService::isTooBroad($pattern) => ['pattern' => 'matches_everything'],
+            $scopeDomain !== '' && $scope === null => ['scopeDomain' => 'invalid'],
+            default => null,
+        };
+        if ($problem !== null) {
+            Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), $problem, 422);
             return;
         }
 
@@ -124,11 +139,41 @@ final class ConfigController extends ApiController
         $stmt->execute([
             ':name' => $name,
             ':pattern' => $pattern,
-            ':scope_domain' => $scopeDomain === '' ? null : $scopeDomain,
+            ':scope_domain' => $scope,
             ':created_by' => (int) $user['id'],
         ]);
+        $id = (int) $this->app->pdo()->lastInsertId();
+        $this->audit($user, 'suppression_rule.created', ['id' => $id, 'name' => $name, 'pattern' => $pattern, 'scopeDomain' => $scope]);
 
-        Response::envelopeSuccess(['id' => (int) $this->app->pdo()->lastInsertId()], [], 201);
+        Response::envelopeSuccess(['id' => $id], [], 201);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function toggleSuppressionRule(Request $request, array $params): void
+    {
+        $user = $this->requireAuth($request, ['admin', 'analyst'], TokenScope::SCAN_WRITE);
+        if (!$user) {
+            return;
+        }
+
+        $locale = $this->app->translator()->resolveLocale($request, $user['locale'] ?? null);
+        if (!$this->requireCsrf($request, $locale)) {
+            return;
+        }
+
+        $id = (int) ($params['id'] ?? 0);
+        $active = (bool) ($request->json()['active'] ?? true);
+        $stmt = $this->app->pdo()->prepare('UPDATE suppression_rules SET is_active = :active WHERE id = :id');
+        $stmt->execute([':active' => (int) $active, ':id' => $id]);
+        if ($stmt->rowCount() === 0) {
+            Response::envelopeError('not_found', $this->app->translator()->t('error.not_found', $locale), $locale, Utils::traceId(), [], 404);
+            return;
+        }
+        $this->audit($user, 'suppression_rule.toggled', ['id' => $id, 'active' => $active]);
+
+        Response::envelopeSuccess(['id' => $id, 'active' => $active]);
     }
 
     public function listScanProfiles(Request $request): void
@@ -189,7 +234,10 @@ final class ConfigController extends ApiController
             ':created_by' => (int) $user['id'],
         ]);
 
-        Response::envelopeSuccess(['id' => (int) $this->app->pdo()->lastInsertId()], [], 201);
+        $id = (int) $this->app->pdo()->lastInsertId();
+        $this->audit($user, 'scan_profile.created', ['id' => $id, 'name' => $name]);
+
+        Response::envelopeSuccess(['id' => $id], [], 201);
     }
 
     public function listKeywordSets(Request $request): void
@@ -281,6 +329,8 @@ final class ConfigController extends ApiController
             $this->app->pdo()->rollBack();
             throw $e;
         }
+
+        $this->audit($user, 'keyword_set.created', ['id' => $setId, 'name' => $name]);
 
         Response::envelopeSuccess(['id' => $setId], [], 201);
     }

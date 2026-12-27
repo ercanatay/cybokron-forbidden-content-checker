@@ -159,6 +159,7 @@ final class FeatureController extends ApiController
 
         $tagId = (int) ($params['id'] ?? 0);
         $this->app->tags()->deleteTag($tagId);
+        $this->audit($user, 'tag.deleted', ['id' => $tagId]);
         Response::envelopeSuccess(['deleted' => true]);
     }
 
@@ -238,6 +239,7 @@ final class FeatureController extends ApiController
         $payload = $request->json();
         try {
             $schedule = $this->app->schedules()->createSchedule((int) $user['id'], $payload);
+            $this->audit($user, 'schedule.created', ['id' => (int) $schedule['id'], 'name' => $schedule['name']]);
             Response::envelopeSuccess(['schedule' => $schedule], [], 201);
         } catch (LimitExceededException $e) {
             $this->limitExceeded($e, $locale);
@@ -273,6 +275,7 @@ final class FeatureController extends ApiController
         $active = (bool) ($payload['active'] ?? true);
 
         $this->app->schedules()->toggleSchedule($scheduleId, $active);
+        $this->audit($user, 'schedule.toggled', ['id' => $scheduleId, 'active' => $active]);
         $schedule = $this->app->schedules()->getSchedule($scheduleId);
         Response::envelopeSuccess(['schedule' => $schedule]);
     }
@@ -294,6 +297,7 @@ final class FeatureController extends ApiController
 
         $scheduleId = (int) ($params['id'] ?? 0);
         $this->app->schedules()->deleteSchedule($scheduleId);
+        $this->audit($user, 'schedule.deleted', ['id' => $scheduleId]);
         Response::envelopeSuccess(['deleted' => true]);
     }
 

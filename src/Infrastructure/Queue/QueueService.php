@@ -80,6 +80,8 @@ final class QueueService
         ]);
 
         $count = static fn (string $status): string => "(SELECT COUNT(*) FROM scan_results WHERE scan_job_id = scan_jobs.id AND status = '$status')";
+        $matches = static fn (int $suppressed): string => "(SELECT COUNT(*) FROM scan_matches sm JOIN scan_results sr ON sr.id = sm.scan_result_id
+                 WHERE sr.scan_job_id = scan_jobs.id AND sm.is_suppressed = $suppressed)";
         $this->pdo->prepare(
             "UPDATE scan_jobs
              SET status = 'failed', worker_id = NULL, finished_at = datetime('now'), updated_at = datetime('now'),
@@ -87,8 +89,8 @@ final class QueueService
                  partial_count = {$count('partial')},
                  cancelled_count = {$count('cancelled')},
                  failed_count = target_count - {$count('completed')} - {$count('partial')} - {$count('cancelled')},
-                 match_count = (SELECT COUNT(*) FROM scan_matches sm JOIN scan_results sr ON sr.id = sm.scan_result_id
-                                WHERE sr.scan_job_id = scan_jobs.id AND sm.is_suppressed = 0)
+                 match_count = {$matches(0)},
+                 suppressed_count = {$matches(1)}
              WHERE id = :id"
         )->execute([':id' => $jobId]);
     }

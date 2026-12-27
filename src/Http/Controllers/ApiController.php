@@ -135,6 +135,17 @@ abstract class ApiController
     }
 
     /**
+     * Records who changed what. The kind of login is kept, because a token can be used by others.
+     *
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $details
+     */
+    protected function audit(array $user, string $event, array $details): void
+    {
+        $this->app->auth()->audit((int) $user['id'], $event, $details + ['via' => $this->authType]);
+    }
+
+    /**
      * Log the full exception internally and return a safe, generic message.
      * Only exposes the real message when app_debug is enabled.
      */

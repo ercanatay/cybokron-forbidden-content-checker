@@ -934,6 +934,10 @@
       cancelled: formatNumber(count("cancelled")),
     }));
 
+    const hidden = count("suppressed") > 0 && create("small", "", t("stats.suppressed", "{count} hidden by suppression rules", {
+      count: formatNumber(count("suppressed")),
+    }));
+
     let exportHost;
     if (legacy) {
       exportHost = create("div", "", undefined, { id: "exportHost", hidden: true });
@@ -947,7 +951,7 @@
       add(create("div", "", undefined, { id: "statsHost" }), statList([
         [t("stats.status", "Status"), statusBadge(scan.status || "unknown"), true],
         [t("stats.targets", "Targets"), formatNumber(count("target"))],
-        [t("stats.matches", "Matches"), formatNumber(count("match"))],
+        [t("stats.matches", "Matches"), [formatNumber(count("match")), hidden]],
         [t("stats.completed", "Completed"), formatNumber(count("completed"))],
         [t("stats.failed", "Failed"), [formatNumber(failed), breakdown]],
       ])),

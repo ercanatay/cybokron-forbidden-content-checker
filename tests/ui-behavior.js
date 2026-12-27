@@ -9,7 +9,7 @@
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
   const scan = {
-    id: 1, status: "completed", target_count: 1, completed_count: 1, partial_count: 0, failed_count: 0, cancelled_count: 0, match_count: 0,
+    id: 1, status: "completed", target_count: 1, completed_count: 1, partial_count: 0, failed_count: 0, cancelled_count: 0, match_count: 0, suppressed_count: 3,
   };
   const update = { status: "update_available", installedVersion: "1.0.0", latestVersion: "2.0.0", approvedVersion: null };
   const answers = {
@@ -51,6 +51,7 @@
     el("#runLegacy").click();
     check("no legacy request while a scan starts", !waiting.some(({ url }) => url === "/forbidden_checker.php"));
     await answer("/api/v1/scans", { success: true, data: { scan } }, 201);
+    check("hidden matches are mentioned", el("#statsHost").textContent.includes(messages["stats.suppressed"].replace("{count}", "3")), el("#statsHost").textContent);
     check("both runs are open after the scan", !el("#startScan").disabled && !el("#runLegacy").disabled);
 
     el("#runLegacy").click();

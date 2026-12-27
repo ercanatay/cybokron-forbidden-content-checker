@@ -90,6 +90,7 @@ function fcc_bootstrap(): array
     $router->add('DELETE', '/api/v1/domain-policies/{id}', [$configController, 'deleteDomainPolicy']);
     $router->add('GET', '/api/v1/suppression-rules', [$configController, 'listSuppressionRules']);
     $router->add('POST', '/api/v1/suppression-rules', [$configController, 'createSuppressionRule']);
+    $router->add('POST', '/api/v1/suppression-rules/{id}/toggle', [$configController, 'toggleSuppressionRule']);
     $router->add('GET', '/api/v1/scan-profiles', [$configController, 'listScanProfiles']);
     $router->add('POST', '/api/v1/scan-profiles', [$configController, 'createScanProfile']);
     $router->add('GET', '/api/v1/keyword-sets', [$configController, 'listKeywordSets']);
@@ -251,6 +252,7 @@ function fcc_legacy_scan_response(?array $legacyInput = null): void
             'sync' => true,
             'keywordMode' => 'exact',
         ], true);
+        $app->auth()->audit($legacyUserId, 'scan.created', ['id' => (int) $scan['id'], 'targets' => (int) $scan['target_count'], 'via' => 'legacy']);
     } catch (LimitExceededException $e) {
         Response::json(['error' => $e->getMessage()], 422);
         return;

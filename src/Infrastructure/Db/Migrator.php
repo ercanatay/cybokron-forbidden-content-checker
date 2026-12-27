@@ -12,7 +12,10 @@ final class Migrator
 {
     /** Columns added after the first release of a table; schema.sql cannot add them to existing ones. */
     private const ADDED_COLUMNS = [
-        'scan_jobs' => ['attempts' => 'INTEGER NOT NULL DEFAULT 0'],
+        'scan_jobs' => [
+            'attempts' => 'INTEGER NOT NULL DEFAULT 0',
+            'suppressed_count' => 'INTEGER NOT NULL DEFAULT 0',
+        ],
         'users' => [
             'is_active' => 'INTEGER NOT NULL DEFAULT 1',
             // Time step of the last accepted MFA code; a code works once.

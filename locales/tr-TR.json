@@ -205,5 +205,6 @@
     "error.update_revoke": "Onay geri alınamadı. Sayfayı yenileyip tekrar deneyin.",
     "error.internal": "Dahili bir hata oluştu.",
     "error.unexpected_response": "Sunucu beklenmeyen bir yanıt gönderdi.",
-    "error.limit_exceeded": "İstek bir sınırı aşıyor. Daha az veya daha kısa girdi kullanın."
+    "error.limit_exceeded": "İstek bir sınırı aşıyor. Daha az veya daha kısa girdi kullanın.",
+    "stats.suppressed": "{count} eşleşme bastırma kurallarıyla gizlendi"
 }
