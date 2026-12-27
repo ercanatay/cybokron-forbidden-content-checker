@@ -18,6 +18,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Rebuilt the interface. API and server behavior are unchanged.
 - API token and bulk import use dialogs instead of browser prompts; a new token is shown once, even if copying fails. Revoking an update approval asks first.
 - Form values, focus and messages survive a language change. The password and MFA code are not kept.
+- The legacy run lists targets that could not be scanned as failed rows, and its "Matches" count includes these rows. They were left out before.
+- A scan and a legacy run cannot be started at the same time, so neither result replaces the other unseen.
 - Dates and numbers follow the selected language; times are shown in UTC. Language names replace locale codes.
 
 ### Security
@@ -47,6 +49,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 - The test suite no longer writes to `storage/`.
 - Queued and running scans no longer look failed, and "Scan started" appears only after the server accepts the scan.
 - A failed update check is no longer reported as successful; an expired session leads to the login screen.
+- Errors of update checks, approvals and revocations appear in the selected language instead of English only.
 
 ## [3.2.2] - 2026-02-12
 

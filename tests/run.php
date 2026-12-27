@@ -39,6 +39,7 @@ $tests = [
     ForbiddenChecker\Tests\UrlNormalizerTest::class,
     ForbiddenChecker\Tests\LocaleCompletenessTest::class,
     ForbiddenChecker\Tests\UiAssetsTest::class,
+    ForbiddenChecker\Tests\UiBehaviorTest::class,
     ForbiddenChecker\Tests\ResultScorerTest::class,
     ForbiddenChecker\Tests\TotpServiceTest::class,
     ForbiddenChecker\Tests\SchemaTest::class,
