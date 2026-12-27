@@ -19,7 +19,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 - API token and bulk import use dialogs instead of browser prompts; a new token is shown once, even if copying fails. Revoking an update approval asks first.
 - Form values, focus and messages survive a language change. The password and MFA code are not kept.
 - The legacy run lists targets that could not be scanned as failed rows, and its "Matches" count includes these rows. They were left out before.
-- A scan and a legacy run cannot be started at the same time, so neither result replaces the other unseen.
+- The scan and legacy buttons are locked while either request is being answered, so the two cannot be started at the same time.
+- Known limitation: starting a legacy run while a scan is still queued or running ends the display of that scan. The scan finishes on the server, but the page shows neither its result nor a message.
 - Dates and numbers follow the selected language; times are shown in UTC. Language names replace locale codes.
 
 ### Security
