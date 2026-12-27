@@ -12,7 +12,7 @@ final class TagServiceTest extends TestCase
 {
     public function run(): void
     {
-        $dbPath = dirname(__DIR__) . '/storage/test-tags.sqlite';
+        $dbPath = $this->tmpDir() . '/test-tags.sqlite';
         @unlink($dbPath);
 
         $db = new Database($dbPath);

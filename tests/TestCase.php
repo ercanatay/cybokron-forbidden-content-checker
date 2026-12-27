@@ -7,6 +7,32 @@ namespace ForbiddenChecker\Tests;
 abstract class TestCase
 {
     protected int $assertions = 0;
+    private static ?string $tmpDir = null;
+
+    /**
+     * Shared temporary directory, removed when the process ends. Tests must not write
+     * to storage/, which belongs to the real installation.
+     */
+    protected function tmpDir(): string
+    {
+        if (self::$tmpDir === null) {
+            $dir = sys_get_temp_dir() . '/fcc-tests-' . bin2hex(random_bytes(6));
+            mkdir($dir, 0775, true);
+            register_shutdown_function(static function () use ($dir): void {
+                $iterator = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+                    \RecursiveIteratorIterator::CHILD_FIRST
+                );
+                foreach ($iterator as $item) {
+                    $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+                }
+                @rmdir($dir);
+            });
+            self::$tmpDir = $dir;
+        }
+
+        return self::$tmpDir;
+    }
 
     protected function assertTrue(bool $condition, string $message = 'Expected condition to be true'): void
     {

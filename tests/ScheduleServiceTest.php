@@ -14,8 +14,8 @@ final class ScheduleServiceTest extends TestCase
 {
     public function run(): void
     {
-        $dbPath = dirname(__DIR__) . '/storage/test-schedules.sqlite';
-        $logPath = dirname(__DIR__) . '/storage/test-schedules.log';
+        $dbPath = $this->tmpDir() . '/test-schedules.sqlite';
+        $logPath = $this->tmpDir() . '/test-schedules.log';
         @unlink($dbPath);
         @unlink($logPath);
 

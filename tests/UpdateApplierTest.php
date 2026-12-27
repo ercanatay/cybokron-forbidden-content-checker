@@ -137,7 +137,7 @@ final class UpdateApplierTest extends TestCase
      */
     private function createFixtureProject(string $prefix, string $version, bool $testsPass): array
     {
-        $root = dirname(__DIR__) . '/storage/test-fixtures/' . $prefix . '-' . bin2hex(random_bytes(4));
+        $root = $this->tmpDir() . '/test-fixtures/' . $prefix . '-' . bin2hex(random_bytes(4));
 
         if (!is_dir($root)) {
             mkdir($root, 0775, true);

@@ -27,7 +27,15 @@ if (is_file($autoload)) {
     });
 }
 
+// The suite asserts built-in defaults; ignore the configuration of the host installation.
+foreach (array_keys(getenv()) as $name) {
+    if (str_starts_with((string) $name, 'FCC_')) {
+        putenv((string) $name);
+    }
+}
+
 $tests = [
+    ForbiddenChecker\Tests\ConfigTest::class,
     ForbiddenChecker\Tests\UrlNormalizerTest::class,
     ForbiddenChecker\Tests\LocaleCompletenessTest::class,
     ForbiddenChecker\Tests\ResultScorerTest::class,
