@@ -2275,10 +2275,12 @@
     } else {
       window.scrollTo(0, 0);
       if (shownView === "login" || shownView === "app") {
-        // A new screen is read from its start, as after loading a page.
-        root.tabIndex = -1;
-        root.focus({ preventScroll: true });
-        root.removeAttribute("tabindex");
+        // The old screen took the focus with it. The notice tells screen readers what has happened.
+        const start = byId(state.user ? "scan-h" : "loginEmail");
+        if (state.user) {
+          start.tabIndex = -1;
+        }
+        start.focus();
       }
     }
     shownView = view;

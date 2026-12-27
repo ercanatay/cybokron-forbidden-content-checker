@@ -176,10 +176,15 @@
     window.__FCC_STATE__.legacyEnabled = false;
     el("#logoutBar").click();
     await answer("/api/v1/auth/logout", { success: true, data: {} });
+    check("focus is in the first field after the logout", document.activeElement === el("#loginEmail"), document.activeElement.id);
+    check("the logout is announced", el("#noticeHost [role=status]")?.textContent === messages["auth.logged_out"], notice());
     el("#loginEmail").value = "a@example.com";
     el("#loginPassword").value = "x";
     el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
     await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["admin"] }, csrfToken: "y" } });
+    check("focus is on the heading of the page after the login", document.activeElement === el("main #scan-h"), document.activeElement.id);
+    check("the heading is no tab stop", el("#scan-h").tabIndex === -1, el("#scan-h").tabIndex);
+    check("the login is announced", el("#noticeHost [role=status]")?.textContent === messages["auth.logged_in"], notice());
     check("the legacy button follows the switch of the endpoint", el("#startScan") && !el("#runLegacy"), el("#app").textContent.slice(0, 200));
 
     const canToggle = () => [1, 2].map((id) => !el(`#toggleSchedule-${id}`).disabled).join();
