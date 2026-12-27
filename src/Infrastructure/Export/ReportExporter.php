@@ -72,7 +72,7 @@ final class ReportExporter
         }
 
         fwrite($fh, "\xEF\xBB\xBF");
-        fputcsv($fh, ['scan_job_id', 'target', 'base_url', 'status', 'error_code', 'error_message', 'keyword', 'title', 'url', 'source', 'severity']);
+        fputcsv($fh, ['scan_job_id', 'target', 'base_url', 'status', 'error_code', 'error_message', 'keyword', 'title', 'url', 'source', 'severity'], escape: '');
 
         foreach ($data['rows'] as $row) {
             fputcsv($fh, [
@@ -87,7 +87,7 @@ final class ReportExporter
                 $row['url'] ?? '',
                 $row['source'] ?? '',
                 $row['severity'] ?? '',
-            ]);
+            ], escape: '');
         }
 
         fclose($fh);
@@ -187,7 +187,8 @@ final class ReportExporter
             'status' => $data['job']['status'] ?? 'unknown',
             'targets' => (int) ($data['job']['target_count'] ?? 0),
             'finished_at' => $data['job']['finished_at'] ?? null,
-            'match_rows' => count($data['rows'] ?? []),
+            // Targets without findings still yield one row (LEFT JOIN).
+            'match_rows' => count(array_filter($data['rows'] ?? [], static fn (array $row): bool => $row['keyword'] !== null)),
         ];
 
         $signature = hash_hmac('sha256', json_encode($summary, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $this->appSecret);
@@ -219,7 +220,7 @@ final class ReportExporter
             $xmlRows .= '<row r="' . $r . '">';
             foreach ($row as $colIndex => $cell) {
                 $col = $this->columnName($colIndex + 1);
-                $value = htmlspecialchars($cell, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+                $value = htmlspecialchars($cell, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE | ENT_DISALLOWED, 'UTF-8');
                 $xmlRows .= '<c r="' . $col . $r . '" t="inlineStr"><is><t>' . $value . '</t></is></c>';
             }
             $xmlRows .= '</row>';
