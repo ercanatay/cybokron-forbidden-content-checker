@@ -22,7 +22,7 @@ final class TokenScopeTest extends TestCase
         'GET /api/v1/locales' => 'public',
         'GET /api/v1/healthz' => 'public',
         'GET /api/v1/readyz' => 'public',
-        'GET /api/v1/metrics' => 'public',
+        'GET /api/v1/metrics' => 'metrics:read',
         'GET /api/v1/me' => 'any',
         'POST /api/v1/auth/logout' => 'none',
         'POST /api/v1/auth/tokens' => 'none',

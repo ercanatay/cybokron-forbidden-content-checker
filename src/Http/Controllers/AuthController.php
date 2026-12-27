@@ -140,8 +140,8 @@ final class AuthController extends ApiController
         }
 
         $payload = $request->json();
-        $name = trim((string) ($payload['name'] ?? 'api-token'));
-        $scope = trim((string) ($payload['scope'] ?? TokenScope::DEFAULT));
+        $name = trim(Utils::text($payload['name'] ?? 'api-token'));
+        $scope = trim(Utils::text($payload['scope'] ?? TokenScope::DEFAULT));
         $expiresAt = isset($payload['expiresAt']) ? trim((string) $payload['expiresAt']) : null;
 
         $problem = match (true) {

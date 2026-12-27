@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Tests;
 
+use ForbiddenChecker\Http\Controllers\UiController;
+
 /**
  * Runs public/assets/app.js in a headless Chrome or Chromium and checks what the interface does
  * (tests/ui-behavior.js). Skipped where no browser is installed; CHROME_BIN names another one.
@@ -28,21 +30,27 @@ final class UiBehaviorTest extends TestCase
             'user' => ['id' => 1, 'roles' => ['admin']],
             'apiBase' => '/api/v1',
         ];
-        $assets = 'file://' . $root;
-        $page = $this->tmpDir() . '/ui-behavior.html';
-        file_put_contents($page, '<!doctype html><html lang="de-DE" dir="ltr"><head><meta charset="utf-8">'
-            . '<link rel="stylesheet" href="' . $assets . '/public/assets/app.css"></head><body>'
+        // Served with the policy of the real page, so that anything it forbids fails here.
+        $nonce = 'dGVzdA==';
+        file_put_contents($this->tmpDir() . '/ui-behavior.html', '<!doctype html><html lang="de-DE" dir="ltr"><head><meta charset="utf-8">'
+            . '<link rel="stylesheet" href="/public/assets/app.css"></head><body>'
             . '<div class="app" id="app" lang="de-DE" dir="ltr"></div>'
             . '<div class="app overlay" id="overlayHost"><div class="toasts" id="noticeHost"></div></div>'
-            . '<script>window.__FCC_STATE__ = ' . json_encode($state, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . ';'
+            . '<script nonce="' . $nonce . '">window.__cspViolations = [];'
+            . 'document.addEventListener("securitypolicyviolation", (event) => window.__cspViolations.push(`${event.violatedDirective} ${event.blockedURI} ${event.sourceFile}:${event.lineNumber}`));'
+            . 'window.__FCC_STATE__ = ' . json_encode($state, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . ';'
             // The first request leaves before the test script runs.
             . 'window.fetch = (...args) => new Promise((resolve) => setTimeout(() => resolve(window.fetch(...args)), 20));</script>'
-            . '<script src="' . $assets . '/public/assets/app.js"></script>'
-            . '<script src="' . $assets . '/tests/ui-behavior.js"></script></body></html>');
+            . '<script src="/public/assets/app.js"></script>'
+            . '<script src="/tests/ui-behavior.js"></script></body></html>');
+        file_put_contents($this->tmpDir() . '/ui-router.php', '<?php if ($_SERVER["REQUEST_URI"] !== "/") { return false; }'
+            . ' header(' . var_export('Content-Security-Policy: ' . UiController::contentSecurityPolicy($nonce), true) . ');'
+            . ' readfile(__DIR__ . "/ui-behavior.html");');
+        $url = $this->startServer($this->tmpDir() . '/ui-router.php', $root) . '/';
 
         $process = proc_open([
             $browser, '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', '--window-size=1280,900',
-            '--user-data-dir=' . $this->tmpDir() . '/chrome', '--virtual-time-budget=20000', '--dump-dom', 'file://' . $page,
+            '--user-data-dir=' . $this->tmpDir() . '/chrome', '--virtual-time-budget=20000', '--dump-dom', $url,
         ], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
         $this->assertTrue(is_resource($process), 'Could not start ' . $browser);
         stream_set_blocking($pipes[1], false);

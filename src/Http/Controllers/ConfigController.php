@@ -38,8 +38,8 @@ final class ConfigController extends ApiController
         }
 
         $payload = $request->json();
-        $listType = strtolower(trim((string) ($payload['listType'] ?? '')));
-        $domain = DomainPolicy::hostOf((string) ($payload['domain'] ?? ''));
+        $listType = strtolower(trim(Utils::text($payload['listType'] ?? '')));
+        $domain = DomainPolicy::hostOf(Utils::text($payload['domain'] ?? ''));
 
         if (!in_array($listType, ['allow', 'deny'], true) || $domain === null) {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
@@ -114,9 +114,9 @@ final class ConfigController extends ApiController
         }
 
         $payload = $request->json();
-        $name = trim((string) ($payload['name'] ?? ''));
-        $pattern = trim((string) ($payload['pattern'] ?? ''));
-        $scopeDomain = trim((string) ($payload['scopeDomain'] ?? ''));
+        $name = trim(Utils::text($payload['name'] ?? ''));
+        $pattern = trim(Utils::text($payload['pattern'] ?? ''));
+        $scopeDomain = trim(Utils::text($payload['scopeDomain'] ?? ''));
 
         $scope = $scopeDomain === '' ? null : DomainPolicy::hostOf($scopeDomain);
         $problem = match (true) {
@@ -207,7 +207,7 @@ final class ConfigController extends ApiController
         }
 
         $payload = $request->json();
-        $name = trim((string) ($payload['name'] ?? ''));
+        $name = trim(Utils::text($payload['name'] ?? ''));
         $keywords = $payload['keywords'] ?? [];
         $options = $payload['options'] ?? [];
 
@@ -273,8 +273,8 @@ final class ConfigController extends ApiController
         }
 
         $payload = $request->json();
-        $name = trim((string) ($payload['name'] ?? ''));
-        $description = trim((string) ($payload['description'] ?? ''));
+        $name = trim(Utils::text($payload['name'] ?? ''));
+        $description = trim(Utils::text($payload['description'] ?? ''));
         $terms = $payload['terms'] ?? [];
 
         if ($name === '' || !is_array($terms) || count($terms) === 0) {
@@ -312,8 +312,8 @@ final class ConfigController extends ApiController
                 if (!is_array($term)) {
                     continue;
                 }
-                $keyword = trim((string) ($term['keyword'] ?? ''));
-                $groupType = strtolower(trim((string) ($term['groupType'] ?? 'include')));
+                $keyword = trim(Utils::text($term['keyword'] ?? ''));
+                $groupType = strtolower(trim(Utils::text($term['groupType'] ?? 'include')));
                 if ($keyword === '' || !in_array($groupType, ['include', 'exclude'], true)) {
                     continue;
                 }

@@ -18,9 +18,13 @@ final class UpdateController extends ApiController
             return;
         }
 
-        Response::envelopeSuccess([
-            'update' => $this->app->updates()->status(),
-        ]);
+        $update = $this->app->updates()->status();
+        if (!in_array('admin', $user['roles'], true) || !TokenScope::permits($user, TokenScope::ADMIN_WRITE)) {
+            // Command output, file paths and accounts.
+            unset($update['lastError'], $update['rollbackMeta'], $update['approvedBy']);
+        }
+
+        Response::envelopeSuccess(['update' => $update]);
     }
 
     public function check(Request $request): void
@@ -66,7 +70,7 @@ final class UpdateController extends ApiController
         }
 
         $payload = $request->json();
-        $version = trim((string) ($payload['version'] ?? ''));
+        $version = trim(Utils::text($payload['version'] ?? ''));
         if ($version === '') {
             Response::envelopeError(
                 'validation_error',
@@ -108,7 +112,7 @@ final class UpdateController extends ApiController
         }
 
         $payload = $request->json();
-        $versionRaw = trim((string) ($payload['version'] ?? ''));
+        $versionRaw = trim(Utils::text($payload['version'] ?? ''));
         $version = $versionRaw === '' ? null : $versionRaw;
 
         try {

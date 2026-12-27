@@ -58,6 +58,13 @@ final class Request
         return null;
     }
 
+    public function isHttps(): bool
+    {
+        return !in_array($this->server['HTTPS'] ?? '', ['', 'off'], true)
+            || (int) ($this->server['SERVER_PORT'] ?? 0) === 443
+            || $this->header('X-Forwarded-Proto') === 'https';
+    }
+
     /** The token of an "Authorization: Bearer" header; an empty string if the header has none. */
     public function bearerToken(): ?string
     {

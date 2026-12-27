@@ -1110,6 +1110,7 @@
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
+        "X-CSRF-Token": state.csrfToken || "",
       },
       body: JSON.stringify({ domain: target, extraKeywords: keywords }),
     }).catch(() => null);
@@ -1350,7 +1351,7 @@
           type: "submit", id: "startScan", action: "startScan", busyLabel: t("scan.starting", "Starting scan..."),
           locked: () => locked || isStarting(),
         }),
-        button(t("scan.legacy_run", "Run Legacy Worker Pool"), {
+        state.legacyEnabled !== false && button(t("scan.legacy_run", "Run Legacy Worker Pool"), {
           kind: "secondary", id: "runLegacy", action: "runLegacy",
           busyLabel: t("scan.legacy_running", "Running legacy pool..."),
           locked: () => locked || isStarting(), onClick: runLegacyBatch,

@@ -129,6 +129,18 @@
     const host = el("#schedulesHost").getBoundingClientRect();
     const cron = el("#schedulesHost .sc-meta bdi").getBoundingClientRect();
     check("a long cron expression wraps", cron.right <= host.right + 1, `${cron.right} > ${host.right}`);
+
+    // Next login, with the legacy endpoint turned off.
+    window.__FCC_STATE__.legacyEnabled = false;
+    el("#logoutBar").click();
+    await answer("/api/v1/auth/logout", { success: true, data: {} });
+    el("#loginEmail").value = "a@example.com";
+    el("#loginPassword").value = "x";
+    el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["admin"] }, csrfToken: "y" } });
+    check("the legacy button follows the switch of the endpoint", el("#startScan") && !el("#runLegacy"), el("#app").textContent.slice(0, 200));
+
+    check("the page respects its Content-Security-Policy", window.__cspViolations.length === 0, window.__cspViolations.join("; "));
   };
 
   run().catch((error) => check("script", false, error.stack)).finally(() => {

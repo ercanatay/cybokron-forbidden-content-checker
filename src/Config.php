@@ -49,7 +49,8 @@ final class Config
         return [
             'app_name' => self::string('FCC_APP_NAME', 'Cybokron Forbidden Content Checker v3'),
             'app_env' => self::string('FCC_APP_ENV', 'production'),
-            'app_debug' => self::bool('FCC_APP_DEBUG', false),
+            // Debug mode puts internal messages into answers, which must not happen in production.
+            'app_debug' => self::bool('FCC_APP_DEBUG', false) && self::string('FCC_APP_ENV', 'production') !== 'production',
             'app_secret' => self::string('FCC_APP_SECRET', ''),
             'default_locale' => in_array($defaultLocale, self::SUPPORTED_LOCALES, true) ? $defaultLocale : 'en-US',
             'db_path' => self::path($root, self::string('FCC_DB_PATH', 'storage/checker.sqlite')),
@@ -75,6 +76,7 @@ final class Config
             'api_token_days' => self::int('FCC_API_TOKEN_DAYS', 90, 1),
             'api_token_max_days' => self::int('FCC_API_TOKEN_MAX_DAYS', 365, 1),
             'audit_retention_days' => self::int('FCC_AUDIT_RETENTION_DAYS', 365, 1),
+            'hsts_max_age' => self::int('FCC_HSTS_MAX_AGE', 0, 0),
             'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),
             'email_from' => self::string('FCC_EMAIL_FROM', 'noreply@example.com'),
             'email_enabled' => self::bool('FCC_EMAIL_ENABLED', false),

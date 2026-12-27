@@ -59,7 +59,7 @@ final class ScanService
             throw new LimitExceededException('queuedScans', $this->limits->queuedPerUser);
         }
 
-        $keywordMode = (string) ($payload['keywordMode'] ?? 'exact');
+        $keywordMode = Utils::text($payload['keywordMode'] ?? 'exact');
         if (!in_array($keywordMode, ['exact', 'regex'], true)) {
             $keywordMode = 'exact';
         }
@@ -475,7 +475,7 @@ final class ScanService
                 $fromProfile = json_decode((string) ($profile['keywords_json'] ?? '[]'), true);
                 if (is_array($fromProfile)) {
                     foreach ($fromProfile as $kw) {
-                        $kw = trim((string) $kw);
+                        $kw = trim(Utils::text($kw));
                         if ($kw !== '') {
                             $keywords[] = $kw;
                         }
@@ -508,7 +508,7 @@ final class ScanService
         }
         if (is_array($payloadKeywords)) {
             foreach ($payloadKeywords as $kw) {
-                $kw = trim((string) $kw);
+                $kw = trim(Utils::text($kw));
                 if ($kw !== '') {
                     $keywords[] = $kw;
                 }
@@ -521,7 +521,7 @@ final class ScanService
         }
         if (is_array($payloadExcludes)) {
             foreach ($payloadExcludes as $kw) {
-                $kw = trim((string) $kw);
+                $kw = trim(Utils::text($kw));
                 if ($kw !== '') {
                     $excludeKeywords[] = $kw;
                 }
@@ -554,7 +554,7 @@ final class ScanService
         }
 
         foreach ($targetsRaw as $target) {
-            $raw = trim((string) $target);
+            $raw = trim(Utils::text($target));
             if ($raw === '') {
                 continue;
             }

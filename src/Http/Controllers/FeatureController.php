@@ -27,7 +27,7 @@ final class FeatureController extends ApiController
         }
 
         $payload = $request->json();
-        $domain = trim((string) ($payload['domain'] ?? ''));
+        $domain = trim(Utils::text($payload['domain'] ?? ''));
 
         if ($domain === '') {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
@@ -69,8 +69,8 @@ final class FeatureController extends ApiController
         }
 
         $payload = $request->json();
-        $content = (string) ($payload['content'] ?? '');
-        $format = (string) ($payload['format'] ?? 'auto');
+        $content = Utils::text($payload['content'] ?? '');
+        $format = Utils::text($payload['format'] ?? 'auto');
 
         if ($content === '') {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
@@ -122,8 +122,8 @@ final class FeatureController extends ApiController
         }
 
         $payload = $request->json();
-        $name = trim((string) ($payload['name'] ?? ''));
-        $color = trim((string) ($payload['color'] ?? '#6b7280'));
+        $name = trim(Utils::text($payload['name'] ?? ''));
+        $color = trim(Utils::text($payload['color'] ?? '#6b7280'));
 
         if ($name === '') {
             Response::envelopeError('validation_error', $this->app->translator()->t('error.validation', $locale), $locale, Utils::traceId(), [], 422);
