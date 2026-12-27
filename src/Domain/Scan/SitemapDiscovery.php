@@ -6,6 +6,7 @@ namespace ForbiddenChecker\Domain\Scan;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
+use ForbiddenChecker\Support\Url;
 
 final class SitemapDiscovery
 {
@@ -46,7 +47,7 @@ final class SitemapDiscovery
         $errors = [];
         $this->requestsLeft = $this->maxRequests;
         $this->deadline = microtime(true) + self::MAX_SECONDS;
-        $this->site = (string) parse_url($baseUrl, PHP_URL_HOST);
+        $this->site = Url::host($baseUrl);
 
         $this->crawlSitemap($sitemapUrl, $urls, $errors, 0);
 
@@ -100,7 +101,7 @@ final class SitemapDiscovery
                     return;
                 }
                 // The index decides where requests go, so it may only name its own site.
-                if (!DomainPolicy::isSameSite((string) parse_url($childUrl, PHP_URL_HOST), $this->site, true)) {
+                if (!DomainPolicy::isSameSite(Url::host($childUrl), $this->site, true)) {
                     $errors['site'] = 'Sitemaps on other sites were skipped.';
                     continue;
                 }
@@ -117,7 +118,8 @@ final class SitemapDiscovery
 
         foreach ($entries as $loc) {
             $pageUrl = trim((string) $loc);
-            if ($pageUrl !== '' && filter_var($pageUrl, FILTER_VALIDATE_URL) !== false) {
+            // Not FILTER_VALIDATE_URL: it refuses every address with a letter like "ş".
+            if (preg_match('~^https?://~i', $pageUrl) === 1 && $this->urlNormalizer->normalizeInput($pageUrl) !== null) {
                 $urls[] = $pageUrl;
             }
             if (count($urls) >= self::MAX_URLS) {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Domain\Scan;
 
+use ForbiddenChecker\Support\Url;
+
 final class UrlNormalizer
 {
     public function normalizeInput(string $input): ?string
@@ -13,57 +15,25 @@ final class UrlNormalizer
             return null;
         }
 
-        if (!preg_match('~^(?:https?://)~i', $candidate)) {
+        // Only a missing scheme is added; ftp://example.com would become a site called "ftp".
+        if (preg_match('~^[a-z][a-z0-9+.-]*://~i', $candidate) !== 1) {
             $candidate = 'https://' . $candidate;
         }
 
-        $parts = parse_url($candidate);
-        if (!is_array($parts) || empty($parts['host'])) {
+        $parts = Url::split($candidate);
+        $origin = $parts === null ? null : $this->origin($parts);
+        if ($origin === null) {
             return null;
         }
 
-        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
-        if (!in_array($scheme, ['http', 'https'], true)) {
-            return null;
-        }
-
-        $host = strtolower((string) $parts['host']);
-        if (preg_match('/^(?:\[[0-9a-f:.]+\]|[\p{L}\p{N}\p{M}._-]+)$/u', $host) !== 1) {
-            return null;
-        }
-        $port = isset($parts['port']) ? (int) $parts['port'] : null;
-        $path = $this->normalizePath((string) ($parts['path'] ?? '/'));
-        $query = isset($parts['query']) ? (string) $parts['query'] : '';
-
-        $url = $scheme . '://' . $host;
-        if ($port !== null && !(($scheme === 'http' && $port === 80) || ($scheme === 'https' && $port === 443))) {
-            $url .= ':' . $port;
-        }
-        $url .= $path;
-        if ($query !== '') {
-            $url .= '?' . $query;
-        }
-
-        return $url;
+        return $origin . $this->normalizePath($parts['path']) . ($parts['query'] === '?' ? '' : $parts['query']);
     }
 
     public function baseUrl(string $url): ?string
     {
-        $parts = parse_url($url);
-        if (!is_array($parts) || empty($parts['host'])) {
-            return null;
-        }
+        $parts = Url::split($url);
 
-        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
-        $base = $scheme . '://' . strtolower((string) $parts['host']);
-        if (isset($parts['port'])) {
-            $port = (int) $parts['port'];
-            if (!(($scheme === 'http' && $port === 80) || ($scheme === 'https' && $port === 443))) {
-                $base .= ':' . $port;
-            }
-        }
-
-        return $base;
+        return $parts === null ? null : $this->origin($parts);
     }
 
     public function resolveUrl(string $baseUrl, string $link): ?string
@@ -77,10 +47,9 @@ final class UrlNormalizer
             return $this->normalizeInput($link);
         }
 
+        $base = Url::split($baseUrl);
         if (str_starts_with($link, '//')) {
-            $baseParts = parse_url($baseUrl);
-            $scheme = is_array($baseParts) ? strtolower((string) ($baseParts['scheme'] ?? 'https')) : 'https';
-            return $this->normalizeInput($scheme . ':' . $link);
+            return $this->normalizeInput(($base['scheme'] ?? 'https') . ':' . $link);
         }
 
         // mailto:, tel:, data: and other non-HTTP schemes are not pages.
@@ -88,23 +57,12 @@ final class UrlNormalizer
             return null;
         }
 
-        $base = parse_url($baseUrl);
-        if (!is_array($base) || empty($base['host'])) {
+        $origin = $base === null ? null : $this->origin($base);
+        if ($origin === null) {
             return null;
         }
 
-        $origin = strtolower((string) ($base['scheme'] ?? 'https')) . '://' . strtolower((string) $base['host']);
-        if (isset($base['port'])) {
-            $port = (int) $base['port'];
-            if (!(($base['scheme'] ?? 'https') === 'http' && $port === 80) && !(($base['scheme'] ?? 'https') === 'https' && $port === 443)) {
-                $origin .= ':' . $port;
-            }
-        }
-
-        $basePath = $base['path'] ?? '/';
-        if (!is_string($basePath) || $basePath === '') {
-            $basePath = '/';
-        }
+        $basePath = $base['path'] === '' ? '/' : $base['path'];
 
         if ($link[0] === '/') {
             return $this->normalizeInput($origin . $link);
@@ -117,6 +75,21 @@ final class UrlNormalizer
         $dir = substr($basePath, 0, (int) strrpos($basePath, '/'));
 
         return $this->normalizeInput($origin . '/' . ltrim($dir . '/' . $link, '/'));
+    }
+
+    /**
+     * Unicode names stay readable; HostName::canonical() translates them where they are compared or used.
+     *
+     * @param array{scheme: string, host: string, port: int|null} $parts
+     */
+    private function origin(array $parts): ?string
+    {
+        // Fails for invalid UTF-8 as well, which mb_strtolower() would replace by "?".
+        if (preg_match('/^(?:\[[0-9a-f:.]+\]|[\p{L}\p{N}\p{M}._-]+)$/iuD', $parts['host']) !== 1) {
+            return null;
+        }
+
+        return $parts['scheme'] . '://' . mb_strtolower($parts['host'], 'UTF-8') . ($parts['port'] === null ? '' : ':' . $parts['port']);
     }
 
     private function normalizePath(string $path): string

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Domain\Scan;
 
 use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
+use ForbiddenChecker\Support\Url;
 use ForbiddenChecker\Support\Utils;
 use Closure;
 use DOMDocument;
@@ -125,7 +126,7 @@ final class Scanner
 
         $matches = array_values($allMatches);
         foreach ($matches as &$match) {
-            $match['suppressed'] = $this->suppressionService->isSuppressed((string) $match['title'], (string) $match['url'], (string) parse_url($baseUrl, PHP_URL_HOST));
+            $match['suppressed'] = $this->suppressionService->isSuppressed((string) $match['title'], (string) $match['url'], Url::host($baseUrl));
             $match['title'] = mb_substr((string) $match['title'], 0, self::MAX_TITLE_LENGTH, 'UTF-8');
             $match['url'] = mb_substr((string) $match['url'], 0, self::MAX_URL_LENGTH, 'UTF-8');
         }
@@ -434,7 +435,7 @@ final class Scanner
             }
             $resolved = $this->urlNormalizer->resolveUrl($baseUrl, $value);
             // The next page of a site is on that site. Anything else would let it choose what is scanned.
-            if ($resolved !== null && DomainPolicy::isSameSite((string) parse_url($resolved, PHP_URL_HOST), (string) parse_url($baseUrl, PHP_URL_HOST))) {
+            if ($resolved !== null && DomainPolicy::isSameSite(Url::host($resolved), Url::host($baseUrl))) {
                 return $resolved;
             }
         }

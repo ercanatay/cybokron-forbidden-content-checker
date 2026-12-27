@@ -9,6 +9,7 @@ use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
 use ForbiddenChecker\Support\HostName;
+use ForbiddenChecker\Support\Url;
 use ForbiddenChecker\Support\Utils;
 use PDO;
 
@@ -220,7 +221,7 @@ final class ScanService
 
             $normalizedTarget = (string) ($targetRow['normalized_target'] ?? '');
             $baseUrl = $this->urlNormalizer->baseUrl($normalizedTarget);
-            $domain = $baseUrl ? (string) parse_url($baseUrl, PHP_URL_HOST) : '';
+            $domain = Url::host((string) $baseUrl);
             $domain = HostName::canonical($domain) ?? $domain;
 
             if (!$this->domainPolicy->isAllowed($domain)) {

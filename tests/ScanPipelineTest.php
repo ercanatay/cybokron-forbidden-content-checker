@@ -290,6 +290,12 @@ final class ScanPipelineTest extends TestCase
         }
         unlink($this->tmpDir() . '/elsewhere');
 
+        $pdo->exec("INSERT INTO domain_policies (list_type, domain, created_by, created_at) VALUES ('deny', '127.0.0.1', 1, '')");
+        $scan = $this->scan(['targets' => [str_replace('127.0.0.1', '[::ffff:127.0.0.1]', $this->site)], 'keywords' => ['item']]);
+        $this->assertSame(['cancelled', false], [$scan['status'], is_file($this->tmpDir() . '/hosts')], 'An IPv6 spelling must not get around the list.');
+        $pdo->exec('DELETE FROM domain_policies');
+        $this->assertSame('completed', $this->scan(['keywords' => ['item']])['status']);
+
         $policy = static function (array $rows) use ($pdo): DomainPolicy {
             $pdo->exec('DELETE FROM domain_policies');
             foreach ($rows as [$type, $domain]) {
@@ -302,6 +308,15 @@ final class ScanPipelineTest extends TestCase
             $this->assertSame(false, $deny->isAllowed($host), $host);
         }
         $this->assertTrue($deny->isAllowed('notxn--mller-kva.example'));
+        // Another spelling of a denied address is the same address, and IPv6 entries work as stored.
+        $deny = $policy([['deny', '8.8.8.8'], ['deny', '2001:db8::1'], ['deny', '::ffff:9.9.9.9']]);
+        foreach (['[::ffff:8.8.8.8]', '::ffff:808:808', '[64:ff9b::808:808]', '[2001:DB8:0::1]', '2001:db8::1', '9.9.9.9'] as $host) {
+            $this->assertSame(false, $deny->isAllowed($host), $host);
+        }
+        $this->assertTrue($deny->isAllowed('2001:db8::2') && $deny->isAllowed('[::ffff:1.1.1.1]'));
+        $allow = $policy([['allow', 'https://[::ffff:8.8.8.8]/'], ['allow', '2001:db8::1']]);
+        $this->assertSame([true, true, true, false], array_map($allow->isAllowed(...), ['8.8.8.8', '[::ffff:808:808]', '[2001:db8::1]', '2001:db8::2']));
+        $this->assertSame('8.8.8.8', DomainPolicy::hostOf('[::ffff:8.8.8.8]'), 'New entries are stored as IPv4.');
         $allow = $policy([['allow', 'example.com'], ['allow', '*.broken']]);
         $this->assertSame([true, true, false, false], array_map($allow->isAllowed(...), ['example.com', 'www.example.com', 'evil.example.com', 'example.org']));
         $this->assertSame(false, $policy([['allow', '*.broken']])->isAllowed('example.com'), 'A broken entry must not open the list.');
