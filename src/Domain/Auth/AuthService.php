@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Domain\Auth;
 
 use ForbiddenChecker\Http\Request;
+use ForbiddenChecker\Infrastructure\Audit\AuditLog;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Security\Credentials;
+use ForbiddenChecker\Infrastructure\Security\LoginThrottle;
 use PDO;
 
 final class AuthService
 {
     private const SESSION_USER = 'fcc_user_id';
 
+    private readonly AuditLog $auditLog;
+    private readonly LoginThrottle $loginThrottle;
     private ?string $dummyVerifyHash = null;
 
     public function __construct(
@@ -24,8 +28,11 @@ final class AuthService
         private readonly int $sessionIdleSec = 7200,
         private readonly int $sessionMaxSec = 43200,
         private readonly int $tokenDays = 90,
-        private readonly int $tokenMaxDays = 365
+        private readonly int $tokenMaxDays = 365,
+        ?AuditLog $auditLog = null
     ) {
+        $this->auditLog = $auditLog ?? new AuditLog($pdo);
+        $this->loginThrottle = new LoginThrottle($pdo);
     }
 
     /**
@@ -136,12 +143,21 @@ final class AuthService
 
     /**
      * @return array<string, mixed>
+     * @throws LoginThrottledException after too many attempts, even with the right password
      */
     public function login(string $email, string $password, ?string $otpCode, string $ip, string $userAgent): array
     {
+        $email = mb_strtolower(trim($email), 'UTF-8');
         $stmt = $this->pdo->prepare('SELECT * FROM users WHERE email = :email LIMIT 1');
-        $stmt->execute([':email' => mb_strtolower(trim($email), 'UTF-8')]);
-        $user = $stmt->fetch();
+        $stmt->execute([':email' => $email]);
+        $user = $stmt->fetchAll()[0] ?? null;
+
+        $network = Request::networkOf($ip);
+        $wait = $this->loginThrottle->begin($email, $network, $user !== null && $this->wasUsedFrom((int) $user['id'], $ip));
+        if ($wait > 0) {
+            // Not audited: refused attempts must not cost anything.
+            throw new LoginThrottledException($wait);
+        }
 
         $hashToVerify = $user
             ? (string) $user['password_hash']
@@ -159,11 +175,13 @@ final class AuthService
         }
 
         if ((int) $user['mfa_enabled'] === 1) {
-            if (!$otpCode || !$this->totpService->verify((string) $user['mfa_secret'], $otpCode)) {
+            if (!$otpCode || !$this->acceptMfaCode($user, $otpCode)) {
                 $this->audit((int) $user['id'], 'auth.login.mfa_failed', ['ip' => $ip]);
                 throw new \RuntimeException('Invalid MFA code.');
             }
         }
+
+        $this->loginThrottle->succeeded($email, $network);
 
         if (session_status() !== PHP_SESSION_ACTIVE) {
             session_start();
@@ -303,15 +321,39 @@ final class AuthService
      */
     public function audit(?int $userId, string $event, array $details): void
     {
+        $this->auditLog->record($userId, $event, $details);
+    }
+
+    /**
+     * Accepts a code once: somebody who saw it cannot use it again.
+     *
+     * @param array<string, mixed> $user
+     */
+    private function acceptMfaCode(array $user, string $code): bool
+    {
+        $slice = $this->totpService->matchingSlice((string) $user['mfa_secret'], $code);
+        if ($slice === null) {
+            return false;
+        }
+
         $stmt = $this->pdo->prepare(
-            'INSERT INTO audit_logs (user_id, event, details_json, created_at)
-             VALUES (:user_id, :event, :details_json, datetime(\'now\'))'
+            'UPDATE users SET mfa_last_slice = :slice WHERE id = :id AND (mfa_last_slice IS NULL OR mfa_last_slice < :slice)'
         );
-        $stmt->execute([
-            ':user_id' => $userId,
-            ':event' => $event,
-            ':details_json' => json_encode($details, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        ]);
+        $stmt->bindValue(':slice', $slice, PDO::PARAM_INT);
+        $stmt->bindValue(':id', (int) $user['id'], PDO::PARAM_INT);
+        $stmt->execute();
+
+        return $stmt->rowCount() === 1;
+    }
+
+    private function wasUsedFrom(int $userId, string $ip): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM sessions WHERE user_id = :id AND ip_address = :ip AND created_at > datetime('now', '-30 days')"
+        );
+        $stmt->execute([':id' => $userId, ':ip' => $ip]);
+
+        return (int) $stmt->fetchAll(PDO::FETCH_COLUMN)[0] > 0;
     }
 
     private function persistSession(int $userId, string $sessionKey, string $ip, string $userAgent): void

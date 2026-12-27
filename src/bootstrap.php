@@ -47,7 +47,7 @@ if (!class_exists(App::class)) {
 function fcc_bootstrap(): array
 {
     $config = Config::load();
-    $request = Request::fromGlobals();
+    $request = Request::fromGlobals($config['trusted_proxies']);
     fcc_resume_session($config, $request);
 
     $app = new App($config);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ForbiddenChecker\Http\Controllers;
 
+use ForbiddenChecker\Domain\Auth\LoginThrottledException;
 use ForbiddenChecker\Domain\Auth\TokenScope;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
@@ -11,6 +12,8 @@ use ForbiddenChecker\Support\Utils;
 
 final class AuthController extends ApiController
 {
+    private const MAX_LOGIN_BYTES = 16384;
+
     public function login(Request $request): void
     {
         $locale = $this->app->translator()->resolveLocale($request);
@@ -31,12 +34,30 @@ final class AuthController extends ApiController
             return;
         }
 
-        $payload = $request->json();
-        $email = trim((string) ($payload['email'] ?? ''));
-        $password = (string) ($payload['password'] ?? '');
-        $otpCode = isset($payload['otpCode']) ? (string) $payload['otpCode'] : null;
+        if ($request->isBodyLargerThan(self::MAX_LOGIN_BYTES)) {
+            Response::envelopeError(
+                'payload_too_large',
+                $this->app->translator()->t('error.validation', $locale),
+                $locale,
+                Utils::traceId(),
+                ['limit' => self::MAX_LOGIN_BYTES],
+                413
+            );
+            return;
+        }
 
-        if ($email === '' || $password === '') {
+        $payload = $request->json();
+        $email = $payload['email'] ?? '';
+        $password = $payload['password'] ?? '';
+        $otpCode = $payload['otpCode'] ?? null;
+        $otpCode = is_int($otpCode) ? (string) $otpCode : $otpCode;
+        $email = is_string($email) ? trim($email) : '';
+
+        // 254 is the longest address that mail servers accept.
+        $isValid = $email !== '' && mb_strlen($email, 'UTF-8') <= 254
+            && is_string($password) && $password !== '' && strlen($password) <= 1024
+            && ($otpCode === null || is_string($otpCode));
+        if (!$isValid) {
             Response::envelopeError(
                 'validation_error',
                 $this->app->translator()->t('error.validation', $locale),
@@ -54,13 +75,24 @@ final class AuthController extends ApiController
                 'user' => $user,
                 'csrfToken' => $this->app->csrf()->token(),
             ]);
-        } catch (\Throwable $e) {
+        } catch (LoginThrottledException $e) {
+            header('Retry-After: ' . $e->retryAfter);
+            Response::envelopeError(
+                'rate_limited',
+                $this->app->translator()->t('error.rate_limited', $locale),
+                $locale,
+                Utils::traceId(),
+                ['retryAfter' => $e->retryAfter],
+                429
+            );
+        } catch (\RuntimeException $e) {
+            // Not even debug mode tells which part was wrong: that would confirm the password.
             Response::envelopeError(
                 'auth_failed',
                 $this->app->translator()->t('error.auth_failed', $locale),
                 $locale,
                 Utils::traceId(),
-                ['reason' => $this->safeErrorMessage($e, 'auth.login')],
+                [],
                 401
             );
         }

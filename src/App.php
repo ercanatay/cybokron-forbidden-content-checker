@@ -24,6 +24,7 @@ use ForbiddenChecker\Domain\Scan\UrlNormalizer;
 use ForbiddenChecker\Domain\Update\UpdateApplier;
 use ForbiddenChecker\Domain\Update\UpdateService;
 use ForbiddenChecker\Http\Request;
+use ForbiddenChecker\Infrastructure\Audit\AuditLog;
 use ForbiddenChecker\Infrastructure\Db\Database;
 use ForbiddenChecker\Infrastructure\Db\Migrator;
 use ForbiddenChecker\Infrastructure\Export\ReportExporter;
@@ -95,7 +96,8 @@ final class App
             (int) $config['session_idle_sec'],
             (int) $config['session_max_sec'],
             (int) $config['api_token_days'],
-            (int) $config['api_token_max_days']
+            (int) $config['api_token_max_days'],
+            new AuditLog($this->db->pdo(), (int) $config['audit_retention_days'])
         );
         $this->userService = new UserService($this->db->pdo(), $this->authService);
 
@@ -283,11 +285,11 @@ final class App
      */
     public function enforceRateLimit(Request $request, ?array $user): bool
     {
-        if (!$this->rateLimiter->check('global', (int) $this->config['rate_limit_global'])) {
-            return false;
-        }
+        // A request beyond its own limit must not use up the shared one, and visitors who are not
+        // logged in must not use up the one of those who are.
+        $identifier = $user ? 'user:' . (string) $user['id'] : 'ip:' . Request::networkOf($request->ip());
 
-        $identifier = $user ? 'user:' . (string) $user['id'] : 'ip:' . $request->ip();
-        return $this->rateLimiter->check($identifier, (int) $this->config['rate_limit_user']);
+        return $this->rateLimiter->check($identifier, (int) $this->config['rate_limit_user'])
+            && $this->rateLimiter->check($user ? 'global:users' : 'global:visitors', (int) $this->config['rate_limit_global']);
     }
 }

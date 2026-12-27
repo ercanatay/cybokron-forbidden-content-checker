@@ -65,6 +65,7 @@ $tests = [
     ForbiddenChecker\Tests\HttpApiTest::class,
     ForbiddenChecker\Tests\SessionSecurityTest::class,
     ForbiddenChecker\Tests\TokenScopeTest::class,
+    ForbiddenChecker\Tests\LoginProtectionTest::class,
 ];
 
 $totalAssertions = 0;

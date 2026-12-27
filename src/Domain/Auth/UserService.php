@@ -90,6 +90,30 @@ final class UserService
         $this->authService->audit($userId, $active ? 'user.enabled' : 'user.disabled', ['via' => 'cli']);
     }
 
+    /**
+     * Turns MFA on after the authenticator app has proven that it knows the secret.
+     */
+    public function enableMfa(string $email, string $secret, string $code): void
+    {
+        $userId = $this->userId($email);
+        $slice = (new TotpService())->matchingSlice($secret, $code);
+        if ($slice === null) {
+            throw new \RuntimeException('The code does not match. MFA was not changed.');
+        }
+        $this->pdo->prepare("UPDATE users SET mfa_enabled = 1, mfa_secret = :secret, mfa_last_slice = :slice, updated_at = datetime('now') WHERE id = :id")
+            ->execute([':secret' => $secret, ':slice' => $slice, ':id' => $userId]);
+        $this->authService->audit($userId, 'user.mfa.enabled', ['via' => 'cli']);
+    }
+
+    /** Also the way back for somebody who lost the authenticator app. */
+    public function disableMfa(string $email): void
+    {
+        $userId = $this->userId($email);
+        $this->pdo->prepare("UPDATE users SET mfa_enabled = 0, mfa_secret = NULL, mfa_last_slice = NULL, updated_at = datetime('now') WHERE id = :id")
+            ->execute([':id' => $userId]);
+        $this->authService->audit($userId, 'user.mfa.disabled', ['via' => 'cli']);
+    }
+
     /** Signs the account out everywhere. */
     public function revoke(string $email): void
     {

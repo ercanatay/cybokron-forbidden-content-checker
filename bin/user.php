@@ -15,6 +15,7 @@ Usage:
   php bin/user.php role <email> <admin|analyst|viewer>
   php bin/user.php revoke <email>          Ends all sessions and tokens
   php bin/user.php disable|enable <email>
+  php bin/user.php mfa <email> <on|off>    Shows the secret for an authenticator app and asks for a code
   php bin/user.php tokens                  Lists API tokens
   php bin/user.php revoke-token <id>
 
@@ -88,6 +89,21 @@ try {
         case 'enable':
             $users->setActive($email, $command === 'enable');
             echo 'Account ' . $command . 'd.' . PHP_EOL;
+            break;
+        case 'mfa':
+            if (($argv[3] ?? '') === 'on') {
+                $secret = ForbiddenChecker\Support\Utils::randomBase32Secret(32);
+                echo 'Secret: ' . $secret . PHP_EOL;
+                echo 'otpauth://totp/' . rawurlencode('Forbidden Content Checker:' . $email) . '?secret=' . $secret . PHP_EOL;
+                $users->enableMfa($email, $secret, prompt_secret('Code of the authenticator app'));
+                echo 'MFA is on.' . PHP_EOL;
+            } elseif (($argv[3] ?? '') === 'off') {
+                $users->disableMfa($email);
+                echo 'MFA is off.' . PHP_EOL;
+            } else {
+                echo USAGE;
+                exit(1);
+            }
             break;
         case 'tokens':
             foreach ($app->auth()->listApiTokens() as $token) {

@@ -13,7 +13,11 @@ final class Migrator
     /** Columns added after the first release of a table; schema.sql cannot add them to existing ones. */
     private const ADDED_COLUMNS = [
         'scan_jobs' => ['attempts' => 'INTEGER NOT NULL DEFAULT 0'],
-        'users' => ['is_active' => 'INTEGER NOT NULL DEFAULT 1'],
+        'users' => [
+            'is_active' => 'INTEGER NOT NULL DEFAULT 1',
+            // Time step of the last accepted MFA code; a code works once.
+            'mfa_last_slice' => 'INTEGER NULL',
+        ],
     ];
 
     public function __construct(private readonly PDO $pdo, private readonly string $schemaPath)
