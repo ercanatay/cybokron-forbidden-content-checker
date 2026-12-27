@@ -354,6 +354,7 @@ dialog.dialog::backdrop{background:var(--scrim,rgba(18,25,28,.52))}
 }
 @media (prefers-reduced-motion:reduce){
   .app *,.app *::before,.app *::after{animation:none!important;transition:none!important}
+  .app progress::-webkit-progress-value{transition:none}
 }
 @media (forced-colors:active){
   .hit{outline:1px solid}
