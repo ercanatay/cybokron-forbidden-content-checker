@@ -80,7 +80,8 @@ final class UpdateController extends ApiController
         }
 
         try {
-            $state = $this->app->updates()->approveUpdate($version, (int) $user['id']);
+            $commit = is_string($payload['commit'] ?? null) ? $payload['commit'] : null;
+            $state = $this->app->updates()->approveUpdate($version, (int) $user['id'], $commit);
             Response::envelopeSuccess(['update' => $state]);
         } catch (\Throwable $e) {
             Response::envelopeError(

@@ -9,7 +9,7 @@ use Closure;
 final class GitHubReleaseClient implements ReleaseClientInterface
 {
     /**
-     * @param callable(string, ?string): array<int, string>|null $tagFetcher
+     * @param callable(string, ?string): array<string, string>|null $tagFetcher Tag => commit
      */
     public function __construct(
         private readonly string $repo,
@@ -21,12 +21,19 @@ final class GitHubReleaseClient implements ReleaseClientInterface
 
     public function latestStableTag(): ?array
     {
-        $tags = $this->fetchTags();
-        return $this->versionComparator->latestStableFromTags($tags);
+        $commits = $this->fetchTags();
+        $latest = $this->versionComparator->latestStableFromTags(array_map('strval', array_keys($commits)));
+
+        return $latest === null ? null : $latest + ['commit' => $commits[$latest['tag']]];
+    }
+
+    public static function isCommit(string $value): bool
+    {
+        return preg_match('/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/D', $value) === 1;
     }
 
     /**
-     * @return array<int, string>
+     * @return array<string, string> Tag => commit
      */
     private function fetchTags(): array
     {
@@ -36,7 +43,7 @@ final class GitHubReleaseClient implements ReleaseClientInterface
                 throw new \RuntimeException('Custom tag fetcher returned invalid data.');
             }
 
-            return array_values(array_filter(array_map(static fn ($item): string => (string) $item, $result), static fn (string $tag): bool => $tag !== ''));
+            return $result;
         }
 
         $repoPath = implode('/', array_map('rawurlencode', explode('/', $this->repo)));
@@ -58,6 +65,8 @@ final class GitHubReleaseClient implements ReleaseClientInterface
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_PROTOCOLS_STR => 'https',
+            CURLOPT_REDIR_PROTOCOLS_STR => 'https',
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 20,
             CURLOPT_HTTPHEADER => $headers,
@@ -87,7 +96,8 @@ final class GitHubReleaseClient implements ReleaseClientInterface
             if (!is_array($row) || !isset($row['name']) || !is_string($row['name'])) {
                 continue;
             }
-            $tags[] = $row['name'];
+            // The API names the commit, also for annotated tags.
+            $tags[$row['name']] = (string) ($row['commit']['sha'] ?? '');
         }
 
         return $tags;

@@ -239,7 +239,7 @@ Most important variables:
 - `FCC_UPDATE_REPO`: GitHub repository slug (default `ercanatay/cybokron-forbidden-content-checker`)
 - `FCC_UPDATE_CHECK_INTERVAL_SEC`: periodic check interval (default `21600`, 6 hours)
 - `FCC_UPDATE_REQUIRE_APPROVAL`: require admin approval before apply (default `1`)
-- `FCC_UPDATE_ALLOW_ZIP_FALLBACK`: fallback to release zip when git update fails (default `1`)
+- `FCC_UPDATE_ALLOW_ZIP_FALLBACK`: allow updates from the release zip for installations without git (default `1`); a git repository never uses it
 - `FCC_GITHUB_TOKEN`: optional GitHub token to reduce API rate-limit issues
 - `FCC_ADMIN_EMAIL` / `FCC_ADMIN_PASSWORD`: first administrator, see above
 
@@ -488,13 +488,18 @@ Updater mode is designed for VPS/dedicated deployments where shell + write acces
 - Check policy: periodic (`FCC_UPDATE_CHECK_INTERVAL_SEC`) or manual API/CLI check
 - Apply policy: admin approval required by default
 - Apply execution: CLI/cron only (no in-request web apply)
-- Safety: DB backup + code snapshot + rollback on failed post-apply validation
+- Approval is bound to the commit of the tag. If the tag is moved later, the approval is void and nothing is installed.
+- A git repository is updated by git only. If git refuses (local changes, diverged branch, moved tag), the update stops.
+- Installations without git use the release archive of the approved commit. New code is unpacked and checked in `.fcc-update-*` inside the project before it replaces the old code.
+- Safety: DB backup + code snapshot (the 5 newest are kept in `storage/backups/updater`), and a rollback that is verified file by file. `rolled_back` means the old code is back; `failed` means that nothing was changed or, with `rollbackSucceeded: false`, that manual work is needed.
+- The database is never written back automatically, because other processes have it open. The path of its backup is in `rollbackMeta.dbBackupPath`.
+- A failed update clears the approval. Approve it again to retry.
 
 Updater API:
 
 - `GET /api/v1/updates/status`
 - `POST /api/v1/updates/check` (optional body: `{"force": true}`)
-- `POST /api/v1/updates/approve` (body: `{"version":"X.Y.Z"}`)
+- `POST /api/v1/updates/approve` (body: `{"version":"X.Y.Z"}`, optional `"commit"` to approve only the commit you have seen)
 - `POST /api/v1/updates/revoke-approval` (body: `{"version":"X.Y.Z"}`)
 
 Updater CLI:

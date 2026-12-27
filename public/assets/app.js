@@ -1714,7 +1714,9 @@
       return;
     }
 
-    await updaterRequest("approveUpdate", "/updates/approve", { version }, () =>
+    // The commit shown here is what gets approved, even if the release changes in the meantime.
+    const commit = updaterStatus.latestCommit;
+    await updaterRequest("approveUpdate", "/updates/approve", commit ? { version, commit } : { version }, () =>
       [msg("update.approve_success", "Update approved."), "success"]);
   };
 
@@ -1781,20 +1783,21 @@
       create("dt", "", label),
       add(create("dd"), create("bdi", "", value ? textOf(value) : "-"))
     );
+    const withCommit = (version, commit) => (version && commit ? `${version} (${commit.slice(0, 7)})` : version);
     const waiting = () => UPDATE_ACTIONS.some((action) => busy.has(action));
 
     return panel("updates", title, { subtitle },
       updateSteps(phase),
       statList([
         [t("update.installed", "Installed"), create("bdi", "", status.installedVersion || "-")],
-        [t("update.latest", "Latest"), create("bdi", "", status.latestVersion || "-")],
+        [t("update.latest", "Latest"), create("bdi", "", withCommit(status.latestVersion, status.latestCommit) || "-")],
         [t("update.status", "Status"), updateStatusBadge(phase), true],
         [t("update.last_check", "Last Check"), time(status.lastCheckAt), true],
         [t("update.last_apply", "Last Apply"), time(status.lastApplyAt), true],
       ]),
       add(
         create("dl", "facts"),
-        fact(t("update.approved", "Approved"), status.approvedVersion),
+        fact(t("update.approved", "Approved"), withCommit(status.approvedVersion, status.approvedCommit)),
         fact(t("update.transport", "Last Transport"), status.lastTransport),
         fact(t("update.error", "Last Error"), status.lastError)
       ),

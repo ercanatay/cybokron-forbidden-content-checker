@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ForbiddenChecker\Domain\Update;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
+use ForbiddenChecker\Infrastructure\Update\GitHubReleaseClient;
 use ForbiddenChecker\Infrastructure\Update\ReleaseClientInterface;
 use ForbiddenChecker\Infrastructure\Update\UpdateStateRepository;
 use ForbiddenChecker\Infrastructure\Update\VersionComparator;
@@ -100,8 +101,9 @@ final class UpdateService
             if ($latest === null) {
                 $state['latestVersion'] = null;
                 $state['latestTag'] = null;
+                $state['latestCommit'] = null;
                 $state['status'] = 'idle';
-                $this->clearApprovalState($state);
+                self::clearApproval($state);
                 $this->stateRepository->saveState($state);
 
                 $this->audit($actorUserId, 'update.check.performed', [
@@ -132,17 +134,23 @@ final class UpdateService
 
             $state['latestVersion'] = $latestVersion;
             $state['latestTag'] = (string) $latest['tag'];
+            $commit = (string) ($latest['commit'] ?? '');
+            $state['latestCommit'] = GitHubReleaseClient::isCommit($commit) ? $commit : null;
             $state['installedVersion'] = $installedVersion;
 
             $isUpdateAvailable = $this->versionComparator->compare($latestVersion, $installedVersion) > 0;
 
             if ($isUpdateAvailable) {
-                if (($state['approvedVersion'] ?? null) !== null && (string) $state['approvedVersion'] !== $latestVersion) {
-                    $this->clearApprovalState($state);
+                if (($state['approvedVersion'] ?? null) === $latestVersion && $state['approvedCommit'] !== null && $state['approvedCommit'] !== $state['latestCommit']) {
+                    $this->logger->warning('The tag of the approved update was moved; the approval is void.', ['tag' => $state['latestTag'], 'approved' => $state['approvedCommit'], 'now' => $state['latestCommit']]);
+                }
+                if (($state['approvedVersion'] ?? null) !== $latestVersion || $state['approvedCommit'] === null || $state['approvedCommit'] !== $state['latestCommit']) {
+                    self::clearApproval($state);
                 }
 
-                if (!$this->requireApproval) {
+                if (!$this->requireApproval && $state['latestCommit'] !== null) {
                     $state['approvedVersion'] = $latestVersion;
+                    $state['approvedCommit'] = $state['latestCommit'];
                     $state['approvedBy'] = $actorUserId;
                     $state['approvedAt'] = $now;
                 }
@@ -153,9 +161,10 @@ final class UpdateService
                     'installedVersion' => $installedVersion,
                     'latestVersion' => $latestVersion,
                     'latestTag' => (string) $latest['tag'],
+                    'latestCommit' => $state['latestCommit'],
                 ]);
             } else {
-                $this->clearApprovalState($state);
+                self::clearApproval($state);
                 $state['status'] = 'idle';
             }
 
@@ -177,15 +186,16 @@ final class UpdateService
     }
 
     /**
+     * @param string|null $commit What the administrator was shown; null to approve the known commit
      * @return array<string, mixed>
      */
-    public function approveUpdate(string $version, int $actorUserId): array
+    public function approveUpdate(string $version, int $actorUserId, ?string $commit = null): array
     {
         if (!$this->enabled) {
             throw new \RuntimeException('Updater is disabled.');
         }
 
-        return $this->withLock(function () use ($version, $actorUserId): array {
+        return $this->withLock(function () use ($version, $actorUserId, $commit): array {
             $state = $this->stateRepository->getState();
             $normalized = $this->versionComparator->normalize($version);
             if ($normalized === null) {
@@ -206,7 +216,16 @@ final class UpdateService
                 throw new \RuntimeException('Version does not match the latest pending update.');
             }
 
+            // The version is only a name; the commit is what gets installed.
+            if ($state['latestCommit'] === null) {
+                throw new \RuntimeException('The commit of the update is unknown. Check for updates again.');
+            }
+            if ($commit !== null && $commit !== $state['latestCommit']) {
+                throw new \RuntimeException('The release was changed in the meantime.');
+            }
+
             $state['approvedVersion'] = $normalized;
+            $state['approvedCommit'] = $state['latestCommit'];
             $state['approvedBy'] = $actorUserId;
             $state['approvedAt'] = gmdate('c');
             $state['status'] = 'approved';
@@ -216,6 +235,7 @@ final class UpdateService
 
             $this->audit($actorUserId, 'update.approved', [
                 'version' => $normalized,
+                'commit' => $state['approvedCommit'],
                 'latestTag' => $state['latestTag'] ?? null,
             ]);
 
@@ -251,7 +271,7 @@ final class UpdateService
                 }
             }
 
-            $this->clearApprovalState($state);
+            self::clearApproval($state);
 
             $latestVersion = is_string($state['latestVersion'] ?? null) ? (string) $state['latestVersion'] : null;
             $installedVersion = is_string($state['installedVersion'] ?? null) ? (string) $state['installedVersion'] : $this->readInstalledVersion();
@@ -292,9 +312,10 @@ final class UpdateService
     /**
      * @param array<string, mixed> $state
      */
-    private function clearApprovalState(array &$state): void
+    public static function clearApproval(array &$state): void
     {
         $state['approvedVersion'] = null;
+        $state['approvedCommit'] = null;
         $state['approvedBy'] = null;
         $state['approvedAt'] = null;
     }
