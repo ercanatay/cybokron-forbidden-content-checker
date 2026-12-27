@@ -9,6 +9,12 @@ use ForbiddenChecker\Http\Response;
 
 final class UiController extends ApiController
 {
+    /**
+     * Where app.js shows its messages. Screen readers announce what is added to a region that already
+     * exists, and once per region around it, so the two are empty, side by side and not nested.
+     */
+    public const NOTICE_HOST = '<div class="toasts" id="noticeHost"><div id="noticeStatus" role="status"></div><div id="noticeAlert" role="alert"></div></div>';
+
     public static function contentSecurityPolicy(string $nonce): string
     {
         return "default-src 'none'; script-src 'self' 'nonce-$nonce'; style-src 'self'; font-src 'self'; img-src 'self' data:;"
@@ -64,7 +70,7 @@ final class UiController extends ApiController
 <body>
   <div class="app" id="app" ' . $langDir . '>' . $noScript . '</div>
   <div class="app overlay" id="overlayHost" ' . $langDir . '>
-    <div class="toasts" id="noticeHost" role="status" aria-live="polite"></div>
+    ' . self::NOTICE_HOST . '
   </div>
   <script nonce="' . $nonce . '">window.__FCC_STATE__ = ' . json_encode($initialState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>
   <script src="/assets/app.js" defer></script>

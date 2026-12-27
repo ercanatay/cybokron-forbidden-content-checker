@@ -43,6 +43,17 @@
     domain: "a.example", status: "completed", casinoResults: [["Legacy title", "https://a.example/casino"]], extraKeywordResults: [], error: null,
   };
   const notice = () => el("#noticeHost .toast p")?.textContent;
+  // Every live region around a message announces it.
+  const LIVE = "[role=status], [role=alert], [role=log], [aria-live]";
+  const emptyRegions = [...document.querySelectorAll(`#noticeHost ${LIVE.replaceAll(", ", ", #noticeHost ")}`)];
+  const checkAnnouncement = (name, key, role) => {
+    const regions = [...document.querySelectorAll(LIVE)].filter((region) => region.textContent.includes(messages[key]));
+    check(
+      `${name} is announced once, as ${role}`,
+      regions.length === 1 && regions[0].getAttribute("role") === role && emptyRegions.includes(regions[0]),
+      regions.map((region) => region.cloneNode().outerHTML).join()
+    );
+  };
 
   const run = async () => {
     await settle();
@@ -89,6 +100,7 @@
     press("#approveUpdate", "update.approving");
     await answer("/api/v1/updates/approve", failure("update_approval_failed"), 422);
     checkNotice("approval error is translated", "error.update_approve");
+    checkAnnouncement("an error", "error.update_approve", "alert");
 
     press("#checkUpdates", "update.checking");
     await answer("/api/v1/updates/check", failure("update_check_failed"), 500);
@@ -112,6 +124,12 @@
     press("#logoutBar", "auth.logging_out");
     await answer("/api/v1/auth/logout", failure("internal_error"), 500);
     checkNotice("internal error is translated", "error.internal");
+    checkAnnouncement("the next error", "error.internal", "alert");
+    check("a message replaces the one before", document.querySelectorAll("#noticeHost .toast").length === 1);
+    el("#createSchedule").click();
+    checkAnnouncement("a warning", "schedules.fill_required", "alert");
+    el("#noticeHost .toast .icon-btn").click();
+    check("a closed message leaves its region empty", emptyRegions.length === 2 && emptyRegions.every((region) => region.isConnected && !region.hasChildNodes()));
 
     // Page position and sticky bar.
     document.activeElement.blur();
@@ -177,14 +195,14 @@
     el("#logoutBar").click();
     await answer("/api/v1/auth/logout", { success: true, data: {} });
     check("focus is in the first field after the logout", document.activeElement === el("#loginEmail"), document.activeElement.id);
-    check("the logout is announced", el("#noticeHost [role=status]")?.textContent === messages["auth.logged_out"], notice());
+    checkAnnouncement("the logout", "auth.logged_out", "status");
     el("#loginEmail").value = "a@example.com";
     el("#loginPassword").value = "x";
     el("#loginEmail").form.dispatchEvent(new Event("submit", { cancelable: true }));
     await answer("/api/v1/auth/login", { success: true, data: { user: { id: 1, roles: ["admin"] }, csrfToken: "y" } });
     check("focus is on the heading of the page after the login", document.activeElement === el("main #scan-h"), document.activeElement.id);
     check("the heading is no tab stop", el("#scan-h").tabIndex === -1, el("#scan-h").tabIndex);
-    check("the login is announced", el("#noticeHost [role=status]")?.textContent === messages["auth.logged_in"], notice());
+    checkAnnouncement("the login", "auth.logged_in", "status");
     check("the legacy button follows the switch of the endpoint", el("#startScan") && !el("#runLegacy"), el("#app").textContent.slice(0, 200));
 
     const canToggle = () => [1, 2].map((id) => !el(`#toggleSchedule-${id}`).disabled).join();

@@ -337,7 +337,7 @@
     closeNotice();
 
     const kind = NOTICE_ICONS[type] ? type : "info";
-    const box = create("div", `toast ${kind}`, undefined, { role: ["error", "warning"].includes(kind) ? "alert" : "status" });
+    const box = create("div", `toast ${kind}`);
     const text = create("p", "", textOf(message));
     const close = iconButton("x", t("action.close", "Close"), closeNotice);
     add(box, icon(NOTICE_ICONS[kind]), text, close);
@@ -349,7 +349,8 @@
         current.cameFrom = { el: from, id: from.id, panel: from.closest(".panel")?.id };
       }
     });
-    byId("noticeHost").appendChild(box);
+    // The region announces the message, politely or at once; a role on the box would do it again.
+    byId(["error", "warning"].includes(kind) ? "noticeAlert" : "noticeStatus").appendChild(box);
 
     if (kind === "success") {
       // Nobody sees a message behind an open dialog, so its time starts when the dialog closes.

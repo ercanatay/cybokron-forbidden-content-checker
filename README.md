@@ -111,7 +111,7 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 - **Scanning**: `FCC_ALLOWED_PORTS`, IPv6 spellings of IPv4 addresses follow the domain policy, names with letters like `ş` work on macOS
 - **Comparisons**: `suppressed` and `was_suppressed` next to `new` and `resolved`; hidden findings are counted in trends and on the dashboard
 - **Docker and CI**: `www-data` on port 8080, no capabilities, base image pinned by digest, actions pinned to commits, `tests/docker-smoke.sh`
-- **Interface**: note on what a scan checks in 10 languages; the phone menu closes when it is left and with `Esc`; focus is kept after login and logout; explanation when JavaScript is off
+- **Interface**: note on what a scan checks in 10 languages; the phone menu closes when it is left and with `Esc`; focus is kept after login and logout; screen readers get each message once; explanation when JavaScript is off
 - **Documentation**: [docs/SECURITY.md](docs/SECURITY.md) with threat model, safe settings and accepted risks
 
 ## What Is New in v3.3.1
@@ -682,7 +682,7 @@ Checks currently included:
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 
-The suite makes 4458 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` two assertions are left out.
+The suite makes 4463 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` two assertions are left out.
 
 GitHub Actions CI pipeline:
 

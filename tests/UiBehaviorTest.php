@@ -35,7 +35,7 @@ final class UiBehaviorTest extends TestCase
         file_put_contents($this->tmpDir() . '/ui-behavior.html', '<!doctype html><html lang="de-DE" dir="ltr"><head><meta charset="utf-8">'
             . '<link rel="stylesheet" href="/public/assets/app.css"></head><body>'
             . '<div class="app" id="app" lang="de-DE" dir="ltr"></div>'
-            . '<div class="app overlay" id="overlayHost"><div class="toasts" id="noticeHost"></div></div>'
+            . '<div class="app overlay" id="overlayHost">' . UiController::NOTICE_HOST . '</div>'
             . '<script nonce="' . $nonce . '">window.__cspViolations = [];'
             . 'document.addEventListener("securitypolicyviolation", (event) => window.__cspViolations.push(`${event.violatedDirective} ${event.blockedURI} ${event.sourceFile}:${event.lineNumber}`));'
             . 'window.__FCC_STATE__ = ' . json_encode($state, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . ';'
