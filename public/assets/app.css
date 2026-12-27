@@ -125,7 +125,8 @@ html:has(.bar :focus) .panel{scroll-margin-block-start:var(--bar-space)}
 .mark-sq{width:36px;height:36px;flex:none;display:block}
 .brand p{display:none}
 .bar .tools{display:none}
-.menu{display:grid;min-height:0;overflow-y:auto;gap:var(--s3);padding:12px 16px 16px;border-block-start:1px solid var(--line);background:var(--surface)}
+/* Lies over the page, so that nothing moves away under the finger when it closes. */
+.menu{position:absolute;inset-block-start:100%;inset-inline:0;max-height:calc(100vh - 100%);max-height:calc(100dvh - 100%);display:grid;overflow-y:auto;gap:var(--s3);padding:12px 16px 16px;border-block:1px solid var(--line);background:var(--surface)}
 .menu[hidden]{display:none}
 .menu .btn{width:100%}
 .menu nav a{display:flex;align-items:center;min-height:44px;color:var(--ink);text-decoration:none;font-weight:500;border-block-end:1px solid var(--line)}

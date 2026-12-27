@@ -2156,14 +2156,25 @@
       add(create("nav", "secnav", undefined, { "aria-label": t("nav.label", "Sections") }), list)
     );
     bar.querySelector("#menuToggle").classList.add("menu-btn");
-    bar.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && menuOpen) {
-        setMenu(false);
-        byId("menuToggle").focus();
-      }
-    });
     return bar;
   };
+
+  // The phone menu closes with Escape, and as soon as somebody goes on elsewhere. A dialog that was
+  // opened from the menu belongs to it: focus returns to the menu when the dialog closes.
+  const leaveMenu = (event) => {
+    const inside = event.composedPath().some((el) => ["menu", "menuToggle"].includes(el.id) || el.localName === "dialog");
+    if (menuOpen && !inside) {
+      setMenu(false);
+    }
+  };
+  document.addEventListener("focusin", leaveMenu);
+  document.addEventListener("pointerdown", leaveMenu);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && menuOpen && !dialog) {
+      setMenu(false);
+      byId("menuToggle").focus();
+    }
+  });
 
   // ── Screens ─────────────────────────────────────────────────
   // Bar widths of the login pattern; "m" is the marked one.

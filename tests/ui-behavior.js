@@ -134,6 +134,44 @@
     const cron = el("#schedulesHost .sc-meta bdi").getBoundingClientRect();
     check("a long cron expression wraps", cron.right <= host.right + 1, `${cron.right} > ${host.right}`);
 
+    // The phone menu closes when somebody goes on elsewhere, and with Escape from everywhere.
+    const menuIsOpen = () => !el("#menu").hidden && el("#menuToggle").getAttribute("aria-expanded") === "true";
+    const fire = (target, type, init) => target.dispatchEvent(new (type === "keydown" ? KeyboardEvent : PointerEvent)(type, { bubbles: true, composed: true, ...init }));
+    const top = () => el("#scan").getBoundingClientRect().top;
+    const topBefore = top();
+    const openMenu = () => {
+      fire(el("#menuToggle svg"), "pointerdown");
+      el("#menuToggle").focus();
+      el("#menuToggle").click();
+    };
+    openMenu();
+    check("the menu opens over the page", menuIsOpen() && top() === topBefore, `${topBefore} -> ${top()}`);
+    el("#menu-scan").focus();
+    fire(el("#menu-scan"), "pointerdown");
+    el("#logoutMenu").focus();
+    check("the menu stays open while it is used", menuIsOpen());
+    el("#targets").focus();
+    check("the menu closes when focus leaves it", !menuIsOpen() && document.activeElement === el("#targets"), document.activeElement.id);
+    openMenu();
+    fire(el("#scan"), "pointerdown");
+    check("the menu closes when the page is pressed", !menuIsOpen());
+    openMenu();
+    document.activeElement.blur();
+    fire(document.body, "keydown", { key: "Escape" });
+    check("Escape closes the menu from everywhere", !menuIsOpen() && document.activeElement === el("#menuToggle"), document.activeElement.id);
+    el("#targets").focus();
+    fire(el("#targets"), "keydown", { key: "Escape" });
+    check("Escape moves nothing while the menu is closed", document.activeElement === el("#targets"), document.activeElement.id);
+    openMenu();
+    el("#issueTokenMenu").focus();
+    el("#issueTokenMenu").click();
+    fire(document.activeElement, "keydown", { key: "Escape" });
+    check("the menu stays open behind its dialog", menuIsOpen() && el("dialog").contains(document.activeElement), document.activeElement.id);
+    el("dialog .btn.secondary").click();
+    check("focus returns from the dialog to the menu", menuIsOpen() && document.activeElement === el("#issueTokenMenu"), document.activeElement.id);
+    fire(document.activeElement, "keydown", { key: "Escape" });
+    check("Escape closes the menu from inside", !menuIsOpen() && document.activeElement === el("#menuToggle"), document.activeElement.id);
+
     // Next login, with the legacy endpoint turned off.
     window.__FCC_STATE__.legacyEnabled = false;
     el("#logoutBar").click();
