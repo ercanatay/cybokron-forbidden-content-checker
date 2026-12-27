@@ -30,6 +30,8 @@ final class ScanPipelineTest extends TestCase
         $this->testBlockedSiteIsNotReportedClean();
         $this->testInvalidRegexIsRejected();
         $this->testCancellationAndRecovery();
+        $this->testOversizedAnswerEndsTheJob();
+        $this->testJobIsGivenUpAfterRepeatedInterruptions();
         $this->testSyncJobsAreNotQueued();
         $this->testSchedules();
         $this->testCircuitBreakerUsesUtc();
@@ -120,6 +122,50 @@ final class ScanPipelineTest extends TestCase
         $done = $scans->processScanJob((int) $job['id']);
         $this->assertSame('cancelled', $done['status'], 'A cancelled running job must stay cancelled.');
         $this->assertSame(1, (int) $done['completed_count'] + (int) $done['partial_count'], 'Remaining targets should be skipped.');
+    }
+
+    /** 160 MB behind a small compressed answer; the worker has less memory than that. */
+    private function testOversizedAnswerEndsTheJob(): void
+    {
+        $scans = $this->app->scan();
+        $large = (int) $scans->createScanJob(1, ['targets' => [$this->site . '/bomb'], 'keywords' => ['item']])['id'];
+        $normal = (int) $scans->createScanJob(1, ['targets' => [$this->site], 'keywords' => ['item']])['id'];
+        foreach ([$large, $normal] as $id) {
+            $process = proc_open(
+                [PHP_BINARY, '-d', 'memory_limit=64M', dirname(__DIR__) . '/bin/worker.php', '--once'],
+                [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
+                $pipes,
+                null,
+                ['FCC_DB_PATH' => $this->tmpDir() . '/pipeline-open/storage/checker.sqlite', 'FCC_LOG_FILE' => $this->tmpDir() . '/bomb.log', 'FCC_ALLOW_PRIVATE_NETWORK' => '1', 'FCC_MAX_RETRIES' => '0'] + getenv()
+            );
+            $this->assertSame(0, proc_close($process), 'The worker must survive.');
+            $this->assertTrue(in_array($scans->getScanJob($id)['status'], ['completed', 'failed', 'partial'], true), 'The job must end.');
+        }
+        $this->assertTrue(str_contains((string) $scans->getScanResults($large)[0]['error_message'], 'RESPONSE_TOO_LARGE'));
+        $this->assertSame('completed', $scans->getScanJob($normal)['status']);
+        $this->resetCircuit();
+    }
+
+    private function testJobIsGivenUpAfterRepeatedInterruptions(): void
+    {
+        $queue = $this->app->queue();
+        $pdo = $this->app->pdo();
+        $id = (int) $this->app->scan()->createScanJob(1, ['targets' => [$this->site, $this->site . '/b', $this->site . '/c'], 'keywords' => ['item']])['id'];
+
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $this->assertSame($id, (int) ($queue->claimNext('w')['id'] ?? 0), 'Attempt ' . $attempt);
+            $pdo->exec("UPDATE scan_jobs SET updated_at = datetime('now', '-1 hour') WHERE id = $id");
+            if ($attempt === 3) {
+                $pdo->exec("INSERT INTO scan_results (scan_job_id, target, status, fetch_details_json, created_at) VALUES ($id, 'first', 'completed', '[]', datetime('now'))");
+            }
+            $this->assertSame($attempt < 3 ? 1 : 0, $queue->recoverStaleJobs());
+        }
+
+        $this->assertSame(null, $queue->claimNext('w'), 'A job must not be tried forever.');
+        $job = $this->app->scan()->getScanJob($id);
+        $this->assertSame(['failed', 1, 2], [$job['status'], (int) $job['completed_count'], (int) $job['failed_count']]);
+        $last = $this->app->scan()->getScanResults($id)[1];
+        $this->assertSame(['worker_interrupted', $this->site . '/b'], [$last['error_code'], $last['target']], 'The result names the target that failed.');
     }
 
     private function testSyncJobsAreNotQueued(): void
@@ -239,6 +285,13 @@ final class ScanPipelineTest extends TestCase
         if (\$path === '/wp-sitemap.xml') {
             header('Content-Type: application/xml');
             echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/a</loc></url><url><loc>https://example.com/b</loc></url></urlset>';
+            return;
+        }
+        if (\$path === '/bomb') {
+            header('Content-Encoding: gzip');
+            \$zip = deflate_init(ZLIB_ENCODING_GZIP);
+            for (\$i = 0; \$i < 160; \$i++) { echo deflate_add(\$zip, str_repeat('a', 1048576), ZLIB_NO_FLUSH); }
+            echo deflate_add(\$zip, '', ZLIB_FINISH);
             return;
         }
         if (\$path === '/deep/page/') { echo '<a href="offer">Hidden offer</a>'; return; }

@@ -8,6 +8,9 @@ use PDO;
 
 final class QueueService
 {
+    /** A job that stops the worker this often is given up, or it would stop it forever. */
+    public const MAX_ATTEMPTS = 3;
+
     public function __construct(private readonly PDO $pdo, private readonly int $staleAfterSec)
     {
     }
@@ -22,19 +25,64 @@ final class QueueService
         $stmt->execute([':id' => $scanJobId]);
     }
 
+    /**
+     * Puts interrupted jobs back into the queue, or fails them after MAX_ATTEMPTS.
+     *
+     * @return int Number of jobs that were queued again
+     */
     public function recoverStaleJobs(): int
     {
-        $stmt = $this->pdo->prepare(
-            "UPDATE scan_jobs
-             SET status = 'queued', worker_id = NULL
-             WHERE status = 'running'
-               AND updated_at < datetime('now', :threshold)"
-        );
-        $stmt->execute([
-            ':threshold' => '-' . $this->staleAfterSec . ' seconds',
+        $stale = "status = 'running' AND updated_at < datetime('now', :threshold)";
+        $threshold = [':threshold' => '-' . $this->staleAfterSec . ' seconds'];
+
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $exhausted = $this->pdo->prepare("SELECT id FROM scan_jobs WHERE $stale AND attempts >= " . self::MAX_ATTEMPTS);
+            $exhausted->execute($threshold);
+            foreach ($exhausted->fetchAll(PDO::FETCH_COLUMN) as $jobId) {
+                $this->failInterruptedJob((int) $jobId);
+            }
+
+            $stmt = $this->pdo->prepare("UPDATE scan_jobs SET status = 'queued', worker_id = NULL WHERE $stale");
+            $stmt->execute($threshold);
+            $recovered = $stmt->rowCount();
+
+            $this->pdo->exec('COMMIT');
+
+            return $recovered;
+        } catch (\Throwable $e) {
+            $this->pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    private function failInterruptedJob(int $jobId): void
+    {
+        // Targets are processed in order, so the first one without a result is the one that failed.
+        $this->pdo->prepare(
+            "INSERT INTO scan_results (scan_job_id, target, status, error_code, error_message, fetch_details_json, created_at)
+             SELECT scan_job_id, raw_target, 'failed', 'worker_interrupted', :message, '[]', datetime('now')
+             FROM scan_targets
+             WHERE scan_job_id = :id
+             ORDER BY id
+             LIMIT 1 OFFSET (SELECT COUNT(*) FROM scan_results WHERE scan_job_id = :id)"
+        )->execute([
+            ':id' => $jobId,
+            ':message' => 'The scan was interrupted ' . self::MAX_ATTEMPTS . ' times at this target and given up. Later targets were not checked.',
         ]);
 
-        return $stmt->rowCount();
+        $count = static fn (string $status): string => "(SELECT COUNT(*) FROM scan_results WHERE scan_job_id = scan_jobs.id AND status = '$status')";
+        $this->pdo->prepare(
+            "UPDATE scan_jobs
+             SET status = 'failed', worker_id = NULL, finished_at = datetime('now'), updated_at = datetime('now'),
+                 completed_count = {$count('completed')},
+                 partial_count = {$count('partial')},
+                 cancelled_count = {$count('cancelled')},
+                 failed_count = target_count - {$count('completed')} - {$count('partial')} - {$count('cancelled')},
+                 match_count = (SELECT COUNT(*) FROM scan_matches sm JOIN scan_results sr ON sr.id = sm.scan_result_id
+                                WHERE sr.scan_job_id = scan_jobs.id AND sm.is_suppressed = 0)
+             WHERE id = :id"
+        )->execute([':id' => $jobId]);
     }
 
     /**
@@ -59,7 +107,7 @@ final class QueueService
             if ($jobId !== null) {
                 $update = $this->pdo->prepare(
                     "UPDATE scan_jobs
-                     SET status = 'running', worker_id = :worker_id, started_at = datetime('now'), updated_at = datetime('now')
+                     SET status = 'running', attempts = attempts + 1, worker_id = :worker_id, started_at = datetime('now'), updated_at = datetime('now')
                      WHERE id = :id"
                 );
                 $update->execute([

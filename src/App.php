@@ -104,7 +104,8 @@ final class App
                 $httpClient,
                 (int) $config['max_retries'],
                 (int) $config['max_pages'],
-                (int) $config['max_results_per_keyword']
+                (int) $config['max_results_per_keyword'],
+                (int) $config['max_response_bytes']
             ),
             $urlNormalizer,
             $this->queueService,
@@ -122,7 +123,7 @@ final class App
 
         $this->tagService = new TagService($this->db->pdo());
         $this->scheduleService = new ScheduleService($this->db->pdo(), $this->scanService, $this->logger);
-        $this->sitemapDiscovery = new SitemapDiscovery($httpClient, $urlNormalizer, $this->logger);
+        $this->sitemapDiscovery = new SitemapDiscovery($httpClient, $urlNormalizer, $this->logger, (int) $config['max_sitemap_bytes']);
         $this->bulkImportService = new BulkImportService($urlNormalizer);
         $this->dashboardService = new DashboardService($this->db->pdo());
 

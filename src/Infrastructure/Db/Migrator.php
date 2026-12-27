@@ -10,6 +10,11 @@ use PDO;
 
 final class Migrator
 {
+    /** Columns added after the first release of a table; schema.sql cannot add them to existing ones. */
+    private const ADDED_COLUMNS = [
+        'scan_jobs' => ['attempts' => 'INTEGER NOT NULL DEFAULT 0'],
+    ];
+
     public function __construct(private readonly PDO $pdo, private readonly string $schemaPath)
     {
     }
@@ -22,6 +27,7 @@ final class Migrator
         }
 
         $this->pdo->exec($sql);
+        $this->addColumns();
 
         $this->pdo->exec("INSERT OR IGNORE INTO migration_versions (version, applied_at) VALUES ('v3-initial', datetime('now'))");
 
@@ -32,6 +38,41 @@ final class Migrator
         }
 
         $this->seedFirstAdmin();
+    }
+
+    private function addColumns(): void
+    {
+        if ($this->missingColumns() === []) {
+            return;
+        }
+
+        // Another process may be doing the same; look again once the write lock is held.
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            foreach ($this->missingColumns() as $statement) {
+                $this->pdo->exec($statement);
+            }
+            $this->pdo->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    /**
+     * @return array<int, string> ALTER TABLE statements
+     */
+    private function missingColumns(): array
+    {
+        $statements = [];
+        foreach (self::ADDED_COLUMNS as $table => $columns) {
+            $existing = array_column($this->pdo->query('PRAGMA table_info(' . $table . ')')->fetchAll(), 'name');
+            foreach (array_diff_key($columns, array_flip($existing)) as $column => $definition) {
+                $statements[] = 'ALTER TABLE ' . $table . ' ADD COLUMN ' . $column . ' ' . $definition;
+            }
+        }
+
+        return $statements;
     }
 
     /**

@@ -13,7 +13,11 @@ use DOMXPath;
 
 final class Scanner
 {
-    private const MAX_PAGE_BYTES = 5 * 1024 * 1024;
+    /** Decoded JSON needs a multiple of its size in memory; a page of search results is small. */
+    private const MAX_REST_BYTES = 1024 * 1024;
+    /** Titles and links come from the scanned site and are stored. */
+    private const MAX_TITLE_LENGTH = 1000;
+    private const MAX_URL_LENGTH = 4000;
 
     private ?Closure $heartbeat = null;
 
@@ -24,7 +28,8 @@ final class Scanner
         private readonly SafeHttpClient $httpClient,
         private readonly int $maxRetries,
         private readonly int $maxPages,
-        private readonly int $maxResultsPerKeyword
+        private readonly int $maxResultsPerKeyword,
+        private readonly int $maxResponseBytes = 5 * 1024 * 1024
     ) {
     }
 
@@ -118,6 +123,8 @@ final class Scanner
                 $suppressedCount++;
             }
             $match['suppressed'] = $suppressed;
+            $match['title'] = mb_substr((string) $match['title'], 0, self::MAX_TITLE_LENGTH, 'UTF-8');
+            $match['url'] = mb_substr((string) $match['url'], 0, self::MAX_URL_LENGTH, 'UTF-8');
         }
         unset($match);
 
@@ -215,7 +222,7 @@ final class Scanner
         array &$fetchDetails,
         array &$allErrors
     ): array {
-        $response = $this->fetchWithRetry($url);
+        $response = $this->fetchWithRetry($url, min(self::MAX_REST_BYTES, $this->maxResponseBytes));
         $fetchDetails[] = [
             'url' => $url,
             'status' => $response['status_code'],
@@ -432,14 +439,14 @@ final class Scanner
     /**
      * @return array{success: bool, retry: bool, status_code: int, content_type: string|null, body: string, error: string|null}
      */
-    private function fetchWithRetry(string $url, int $maxBytes = self::MAX_PAGE_BYTES): array
+    private function fetchWithRetry(string $url, ?int $maxBytes = null): array
     {
         for ($attempt = 1; ; $attempt++) {
             if ($this->heartbeat !== null) {
                 ($this->heartbeat)();
             }
 
-            $response = $this->httpClient->get($url, $maxBytes);
+            $response = $this->httpClient->get($url, $maxBytes ?? $this->maxResponseBytes);
             if ($response['success'] || !$response['retry'] || $attempt > $this->maxRetries) {
                 return $response;
             }

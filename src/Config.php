@@ -60,6 +60,8 @@ final class Config
             'max_pages' => self::int('FCC_MAX_PAGES', 3, 1),
             'max_results_per_keyword' => self::int('FCC_MAX_RESULTS_PER_KEYWORD', 5, 1),
             'max_retries' => self::int('FCC_MAX_RETRIES', 2, 0),
+            'max_response_bytes' => self::int('FCC_MAX_RESPONSE_BYTES', 5 * 1024 * 1024, 1024),
+            'max_sitemap_bytes' => self::int('FCC_MAX_SITEMAP_BYTES', 10 * 1024 * 1024, 1024),
             'allow_private_network' => self::bool('FCC_ALLOW_PRIVATE_NETWORK', false),
             'session_name' => self::string('FCC_SESSION_NAME', 'fcc_session'),
             'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),

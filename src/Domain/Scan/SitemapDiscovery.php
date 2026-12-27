@@ -11,12 +11,12 @@ final class SitemapDiscovery
 {
     private const MAX_URLS = 500;
     private const MAX_DEPTH = 2;
-    private const MAX_SITEMAP_BYTES = 10 * 1024 * 1024;
 
     public function __construct(
         private readonly SafeHttpClient $httpClient,
         private readonly UrlNormalizer $urlNormalizer,
-        private readonly Logger $logger
+        private readonly Logger $logger,
+        private readonly int $maxBytes = 10 * 1024 * 1024
     ) {
     }
 
@@ -120,7 +120,7 @@ final class SitemapDiscovery
     private function fetchUrl(string $url): ?string
     {
         // WordPress core redirects /sitemap.xml to /wp-sitemap.xml; the client follows and checks.
-        $response = $this->httpClient->get($url, self::MAX_SITEMAP_BYTES, 'CybokronForbiddenContentChecker/3.2 SitemapDiscovery');
+        $response = $this->httpClient->get($url, $this->maxBytes, 'CybokronForbiddenContentChecker/3.2 SitemapDiscovery');
         if ($response['error'] !== null) {
             $this->logger->warning('Sitemap could not be read.', ['url' => $url, 'error' => $response['error']]);
         }

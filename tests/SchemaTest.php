@@ -33,6 +33,15 @@ final class SchemaTest extends TestCase
             $this->assertSame($table, $stmt->fetchColumn(), 'Missing table: ' . $table);
         }
 
+        // Databases of earlier versions get the new columns; running again changes nothing.
+        $pdo = $db->pdo();
+        $pdo->exec("INSERT INTO scan_jobs (created_by, status, keywords_json, exclude_keywords_json, options_json, created_at, updated_at)
+            VALUES (1, 'queued', '[]', '[]', '{}', datetime('now'), datetime('now'))");
+        $pdo->exec('ALTER TABLE scan_jobs DROP COLUMN attempts');
+        $migrator->migrate();
+        $migrator->migrate();
+        $this->assertSame(0, (int) $pdo->query('SELECT attempts FROM scan_jobs')->fetchColumn());
+
         $admin = $db->pdo()->query("SELECT email FROM users WHERE email = 'admin@example.com' LIMIT 1")->fetchColumn();
         $this->assertSame('admin@example.com', $admin, 'Default admin user should be seeded.');
     }
