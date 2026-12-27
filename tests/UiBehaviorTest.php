@@ -14,7 +14,7 @@ final class UiBehaviorTest extends TestCase
     {
         $browser = $this->browser();
         if ($browser === null) {
-            fwrite(STDOUT, "[SKIP] No Chrome or Chromium found, interface behavior is not tested.\n");
+            fwrite(STDOUT, "No Chrome or Chromium found, interface behavior is not tested.\n");
             return;
         }
 
@@ -60,7 +60,7 @@ final class UiBehaviorTest extends TestCase
         $found = preg_match('/<script type="application\/json" id="results">(.*?)<\/script>/s', $dom, $match);
         $this->assertSame(1, $found, 'The browser returned no results.');
         $results = json_decode($match[1], true);
-        $this->assertTrue(is_array($results) && count($results) >= 14, 'Expected the results of every step.');
+        $this->assertTrue(is_array($results) && count($results) >= 25, 'Expected the results of every step.');
         foreach ($results as $result) {
             $this->assertTrue($result['passed'], $result['name'] . ' (seen: ' . $result['seen'] . ')');
         }

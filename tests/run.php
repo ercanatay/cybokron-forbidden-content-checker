@@ -61,6 +61,7 @@ $tests = [
 
 $totalAssertions = 0;
 $failures = [];
+$skipped = [];
 
 foreach ($tests as $testClass) {
     try {
@@ -69,6 +70,11 @@ foreach ($tests as $testClass) {
             throw new RuntimeException('Missing run() method: ' . $testClass);
         }
         $test->run();
+        if ($test->assertionCount() === 0) {
+            $skipped[] = $testClass;
+            fwrite(STDOUT, "[SKIP] {$testClass}\n");
+            continue;
+        }
         $totalAssertions += $test->assertionCount();
         fwrite(STDOUT, "[PASS] {$testClass}\n");
     } catch (Throwable $e) {
@@ -80,6 +86,11 @@ foreach ($tests as $testClass) {
 if (count($failures) > 0) {
     fwrite(STDOUT, "\nFailures: " . count($failures) . "\n");
     exit(1);
+}
+
+if (count($skipped) > 0) {
+    fwrite(STDOUT, "\nINCOMPLETE: not run: " . implode(', ', $skipped) . ". The other tests passed. Assertions: {$totalAssertions}\n");
+    exit(0);
 }
 
 fwrite(STDOUT, "\nAll tests passed. Assertions: {$totalAssertions}\n");

@@ -70,14 +70,43 @@
       el("#findings").textContent
     );
 
+    // While a button waits, its text changes and its height does not.
+    const press = (selector, waitingText) => {
+      const { height } = el(selector).getBoundingClientRect();
+      el(selector).click();
+      check(`${selector} names the waiting state`, el(selector).textContent === messages[waitingText], el(selector).textContent);
+      check(`${selector} keeps its height`, el(selector).getBoundingClientRect().height === height, `${height} -> ${el(selector).getBoundingClientRect().height}`);
+    };
     // The server sends this text in English only.
+    const failure = (code) => ({ success: false, error: { code, message: "An internal error occurred.", locale: "de-DE" } });
+    const checkNotice = (name, key) => check(name, notice() === messages[key], notice());
+
+    press("#approveUpdate", "update.approving");
+    await answer("/api/v1/updates/approve", failure("update_approval_failed"), 422);
+    checkNotice("approval error is translated", "error.update_approve");
+
+    press("#checkUpdates", "update.checking");
+    await answer("/api/v1/updates/check", failure("update_check_failed"), 500);
+    checkNotice("update check error is translated", "error.internal");
+
     el("#approveUpdate").click();
-    check("approve button names the waiting state", el("#approveUpdate").textContent === messages["update.approving"], el("#approveUpdate").textContent);
-    await answer("/api/v1/updates/approve", {
-      success: false,
-      error: { code: "update_approval_failed", message: "An internal error occurred.", locale: "de-DE" },
-    }, 422);
-    check("approval error is translated", notice() === messages["error.update_approve"], notice());
+    await answer("/api/v1/updates/approve", { success: true, data: { update: { ...update, status: "approved", approvedVersion: "2.0.0" } } });
+    el("#revokeApproval").click();
+    el("dialog .btn.danger").click();
+    check("#revokeApproval names the waiting state", el("#revokeApproval").textContent === messages["update.revoking"], el("#revokeApproval").textContent);
+    await answer("/api/v1/updates/revoke-approval", failure("update_revoke_failed"), 422);
+    checkNotice("revocation error is translated", "error.update_revoke");
+
+    el("#bulkImport").click();
+    el("#bulkText").value = "https://a.example/";
+    press("dialog [type=submit]", "bulk.importing");
+    await answer("/api/v1/bulk-import", failure("bulk_import_failed"), 422);
+    check("bulk import error is shown in the dialog", el("dialog .note.error")?.textContent === messages["error.bulk_import_failed"], el("dialog")?.textContent);
+    el("dialog .btn.secondary").click();
+
+    press("#logoutBar", "auth.logging_out");
+    await answer("/api/v1/auth/logout", failure("internal_error"), 500);
+    checkNotice("internal error is translated", "error.internal");
 
     // Page position and sticky bar.
     document.activeElement.blur();
