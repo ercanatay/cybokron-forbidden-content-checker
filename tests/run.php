@@ -63,6 +63,7 @@ $tests = [
     ForbiddenChecker\Tests\ReportExporterTest::class,
     ForbiddenChecker\Tests\ConcurrencyTest::class,
     ForbiddenChecker\Tests\HttpApiTest::class,
+    ForbiddenChecker\Tests\SessionSecurityTest::class,
 ];
 
 $totalAssertions = 0;

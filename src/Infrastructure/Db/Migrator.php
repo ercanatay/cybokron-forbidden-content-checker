@@ -13,6 +13,7 @@ final class Migrator
     /** Columns added after the first release of a table; schema.sql cannot add them to existing ones. */
     private const ADDED_COLUMNS = [
         'scan_jobs' => ['attempts' => 'INTEGER NOT NULL DEFAULT 0'],
+        'users' => ['is_active' => 'INTEGER NOT NULL DEFAULT 1'],
     ];
 
     public function __construct(private readonly PDO $pdo, private readonly string $schemaPath)
@@ -30,6 +31,9 @@ final class Migrator
         $this->addColumns();
 
         $this->pdo->exec("INSERT OR IGNORE INTO migration_versions (version, applied_at) VALUES ('v3-initial', datetime('now'))");
+
+        // Earlier versions stored session identifiers as they are.
+        $this->once('v3-session-hash', "UPDATE sessions SET session_id = 'legacy-' || id, revoked_at = COALESCE(revoked_at, datetime('now'))");
 
         $roles = ['admin', 'analyst', 'viewer'];
         $stmt = $this->pdo->prepare('INSERT OR IGNORE INTO roles (name) VALUES (:name)');
@@ -56,6 +60,15 @@ final class Migrator
         } catch (\Throwable $e) {
             $this->pdo->exec('ROLLBACK');
             throw $e;
+        }
+    }
+
+    private function once(string $version, string $statement): void
+    {
+        $applied = $this->pdo->prepare("INSERT OR IGNORE INTO migration_versions (version, applied_at) VALUES (:version, datetime('now'))");
+        $applied->execute([':version' => $version]);
+        if ($applied->rowCount() === 1) {
+            $this->pdo->exec($statement);
         }
     }
 

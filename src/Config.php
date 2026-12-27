@@ -70,6 +70,8 @@ final class Config
             'max_sitemap_requests' => self::int('FCC_MAX_SITEMAP_REQUESTS', 50, 1),
             'allow_private_network' => self::bool('FCC_ALLOW_PRIVATE_NETWORK', false),
             'session_name' => self::string('FCC_SESSION_NAME', 'fcc_session'),
+            'session_idle_sec' => self::int('FCC_SESSION_IDLE_SEC', 7200, 60),
+            'session_max_sec' => self::int('FCC_SESSION_MAX_SEC', 43200, 60),
             'webhook_url' => self::string('FCC_WEBHOOK_URL', ''),
             'email_from' => self::string('FCC_EMAIL_FROM', 'noreply@example.com'),
             'email_enabled' => self::bool('FCC_EMAIL_ENABLED', false),

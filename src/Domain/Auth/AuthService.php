@@ -11,6 +11,8 @@ use PDO;
 
 final class AuthService
 {
+    private const SESSION_USER = 'fcc_user_id';
+
     private ?string $dummyVerifyHash = null;
 
     public function __construct(
@@ -18,30 +20,79 @@ final class AuthService
         private readonly Logger $logger,
         private readonly TotpService $totpService,
         private readonly string $sessionName,
-        private readonly string $appSecret
+        private readonly string $appSecret,
+        private readonly int $sessionIdleSec = 7200,
+        private readonly int $sessionMaxSec = 43200
     ) {
+    }
+
+    /**
+     * A bearer token is an explicit choice: if there is one, a session cookie is not considered.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function currentUser(Request $request): ?array
+    {
+        $token = $request->bearerToken();
+
+        return $token === null ? $this->sessionUser() : $this->tokenUser($token);
+    }
+
+    /**
+     * The session only names the account. Everything else is read again for every request, so a
+     * changed role, a revoked session or a deleted account takes effect at once.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function sessionUser(): ?array
+    {
+        $userId = $_SESSION[self::SESSION_USER] ?? null;
+        if (!is_int($userId)) {
+            return null;
+        }
+
+        $stmt = $this->pdo->prepare(
+            "SELECT u.id, u.email, u.display_name, u.locale, u.mfa_enabled, s.id AS session_row,
+                    s.last_seen_at < datetime('now', '-60 seconds') AS is_stale
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+             WHERE s.session_id = :session_id
+               AND s.user_id = :user_id
+               AND s.revoked_at IS NULL
+               AND s.last_seen_at > datetime('now', :idle)
+               AND s.created_at > datetime('now', :max)
+               AND u.is_active = 1"
+        );
+        $stmt->execute([
+            ':session_id' => self::sessionKey((string) session_id()),
+            ':user_id' => $userId,
+            ':idle' => '-' . $this->sessionIdleSec . ' seconds',
+            ':max' => '-' . $this->sessionMaxSec . ' seconds',
+        ]);
+        $row = $stmt->fetchAll()[0] ?? null;
+        if ($row === null) {
+            $_SESSION = [];
+
+            return null;
+        }
+
+        if ((int) $row['is_stale'] === 1) {
+            $this->pdo->prepare("UPDATE sessions SET last_seen_at = datetime('now') WHERE id = :id")->execute([':id' => (int) $row['session_row']]);
+        }
+
+        // Nothing is written from here on; long requests must not block the others of this session.
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        return $this->describe($row, 'session');
     }
 
     /**
      * @return array<string, mixed>|null
      */
-    public function currentUser(Request $request): ?array
+    private function tokenUser(string $token): ?array
     {
-        if (isset($_SESSION['user']) && is_array($_SESSION['user'])) {
-            return $_SESSION['user'];
-        }
-
-        $authHeader = $request->header('Authorization') ?? '';
-        if (preg_match('/^Bearer\s+(.+)$/i', $authHeader, $matches) !== 1) {
-            return null;
-        }
-
-        $token = trim($matches[1]);
-        if ($token === '') {
-            return null;
-        }
-
-        $hash = hash('sha256', $token . $this->appSecret);
         $stmt = $this->pdo->prepare(
             'SELECT u.id, u.email, u.display_name, u.locale, u.mfa_enabled
              FROM api_tokens t
@@ -49,25 +100,36 @@ final class AuthService
              WHERE t.token_hash = :token_hash
                AND t.revoked_at IS NULL
                AND (t.expires_at IS NULL OR datetime(t.expires_at) > datetime(\'now\'))
+               AND u.is_active = 1
              LIMIT 1'
         );
-        $stmt->execute([':token_hash' => $hash]);
-        $user = $stmt->fetch();
+        $stmt->execute([':token_hash' => hash('sha256', $token . $this->appSecret)]);
+        $row = $stmt->fetchAll()[0] ?? null;
 
-        if (!$user) {
-            return null;
-        }
+        return $row === null ? null : $this->describe($row, 'token');
+    }
 
-        $roles = $this->rolesForUser((int) $user['id']);
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function describe(array $row, string $authType): array
+    {
         return [
-            'id' => (int) $user['id'],
-            'email' => (string) $user['email'],
-            'display_name' => (string) $user['display_name'],
-            'locale' => (string) $user['locale'],
-            'mfa_enabled' => (bool) $user['mfa_enabled'],
-            'roles' => $roles,
-            'auth_type' => 'token',
+            'id' => (int) $row['id'],
+            'email' => (string) $row['email'],
+            'display_name' => (string) $row['display_name'],
+            'locale' => (string) $row['locale'],
+            'mfa_enabled' => (bool) $row['mfa_enabled'],
+            'roles' => $this->rolesForUser((int) $row['id']),
+            'auth_type' => $authType,
         ];
+    }
+
+    /** What the database knows of a session; the identifier itself would be as good as a password. */
+    private static function sessionKey(string $sessionId): string
+    {
+        return hash('sha256', $sessionId);
     }
 
     /**
@@ -89,7 +151,7 @@ final class AuthService
             $verified = false;
         }
 
-        if (!$user || !$verified) {
+        if (!$user || !$verified || (int) $user['is_active'] !== 1) {
             $this->audit(null, 'auth.login.failed', ['email' => $email, 'ip' => $ip]);
             throw new \RuntimeException('Invalid credentials.');
         }
@@ -101,33 +163,28 @@ final class AuthService
             }
         }
 
-        $roles = $this->rolesForUser((int) $user['id']);
-        $sessionPayload = [
-            'id' => (int) $user['id'],
-            'email' => (string) $user['email'],
-            'display_name' => (string) $user['display_name'],
-            'locale' => (string) $user['locale'],
-            'mfa_enabled' => (bool) $user['mfa_enabled'],
-            'roles' => $roles,
-            'auth_type' => 'session',
-        ];
-
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
         session_regenerate_id(true);
-        $_SESSION['user'] = $sessionPayload;
-        $_SESSION['session_started_at'] = time();
+        // Drops the CSRF token of the time before the login as well.
+        $_SESSION = [self::SESSION_USER => (int) $user['id']];
 
-        $this->persistSession((int) $user['id'], session_id(), $ip, $userAgent);
+        $this->persistSession((int) $user['id'], self::sessionKey((string) session_id()), $ip, $userAgent);
         $this->audit((int) $user['id'], 'auth.login.success', ['ip' => $ip]);
 
-        return $sessionPayload;
+        return $this->describe($user, 'session');
     }
 
     public function logout(?int $userId = null): void
     {
-        $sid = session_id();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
+        $sid = (string) session_id();
         if ($sid !== '') {
             $stmt = $this->pdo->prepare('UPDATE sessions SET revoked_at = datetime(\'now\') WHERE session_id = :session_id');
-            $stmt->execute([':session_id' => $sid]);
+            $stmt->execute([':session_id' => self::sessionKey($sid)]);
         }
 
         if ($userId !== null) {
@@ -207,7 +264,7 @@ final class AuthService
         ]);
     }
 
-    private function persistSession(int $userId, string $sessionId, string $ip, string $userAgent): void
+    private function persistSession(int $userId, string $sessionKey, string $ip, string $userAgent): void
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO sessions (user_id, session_id, ip_address, user_agent, created_at, last_seen_at)
@@ -215,7 +272,7 @@ final class AuthService
         );
         $stmt->execute([
             ':user_id' => $userId,
-            ':session_id' => $sessionId,
+            ':session_id' => $sessionKey,
             ':ip_address' => $ip,
             ':user_agent' => mb_substr($userAgent, 0, 512),
         ]);

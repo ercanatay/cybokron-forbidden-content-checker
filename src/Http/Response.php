@@ -12,6 +12,7 @@ final class Response
     public static function json(array $payload, int $status = 200, array $headers = []): void
     {
         http_response_code($status);
+        header('Cache-Control: no-store');
         header('Content-Type: application/json; charset=utf-8');
         foreach ($headers as $key => $value) {
             header($key . ': ' . $value);
@@ -23,6 +24,7 @@ final class Response
     public static function html(string $html, int $status = 200, array $headers = []): void
     {
         http_response_code($status);
+        header('Cache-Control: no-store');
         header('Content-Type: text/html; charset=utf-8');
         foreach ($headers as $key => $value) {
             header($key . ': ' . $value);
@@ -50,6 +52,7 @@ final class Response
         }
 
         $safeName = str_replace(['"', "\r", "\n", "\0"], '', $downloadName);
+        header('Cache-Control: no-store');
         header('Content-Type: ' . $contentType);
         header('Content-Disposition: attachment; filename="' . $safeName . '"');
         header('Content-Length: ' . (string) filesize($path));

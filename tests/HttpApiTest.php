@@ -106,36 +106,10 @@ final class HttpApiTest extends TestCase
     /**
      * @param array<string, mixed>|null $body
      * @param array<int, string> $headers
-     * @return array{status: int, body: string, json: mixed, cookie: string}
+     * @return array{status: int, body: string, json: mixed, cookie: string, headers: array<string, string>}
      */
     private function request(string $method, string $path, ?array $body = null, array $headers = []): array
     {
-        $cookie = '';
-        $ch = curl_init($this->base . $path);
-        curl_setopt_array($ch, [
-            CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_NOBODY => $method === 'HEAD',
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 20,
-            CURLOPT_PROXY => '',
-            CURLOPT_HTTPHEADER => [...$headers, 'Content-Type: application/json'],
-            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$cookie): int {
-                if (preg_match('/^Set-Cookie:\s*([^;]+)/i', $line, $matches) === 1) {
-                    $cookie = $matches[1];
-                }
-                return strlen($line);
-            },
-        ]);
-        if ($body !== null) {
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
-        }
-        $response = (string) curl_exec($ch);
-
-        return [
-            'status' => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
-            'body' => $response,
-            'json' => json_decode($response, true),
-            'cookie' => $cookie,
-        ];
+        return $this->http($this->base, $method, $path, $body, $headers);
     }
 }

@@ -24,7 +24,7 @@ final class UserService
     public function listUsers(): array
     {
         return $this->pdo->query(
-            "SELECT u.id, u.email, u.mfa_enabled, COALESCE(GROUP_CONCAT(r.name, ','), '') AS roles
+            "SELECT u.id, u.email, u.is_active, u.mfa_enabled, COALESCE(GROUP_CONCAT(r.name, ','), '') AS roles
              FROM users u
              LEFT JOIN user_roles ur ON ur.user_id = u.id
              LEFT JOIN roles r ON r.id = ur.role_id
@@ -80,6 +80,14 @@ final class UserService
         $this->assignRole($userId, $role);
         $this->pdo->commit();
         $this->authService->audit($userId, 'user.role.changed', ['role' => $role, 'via' => 'cli']);
+    }
+
+    public function setActive(string $email, bool $active): void
+    {
+        $userId = $this->userId($email);
+        $this->pdo->prepare("UPDATE users SET is_active = :active, updated_at = datetime('now') WHERE id = :id")
+            ->execute([':active' => (int) $active, ':id' => $userId]);
+        $this->authService->audit($userId, $active ? 'user.enabled' : 'user.disabled', ['via' => 'cli']);
     }
 
     /** Signs the account out everywhere. */

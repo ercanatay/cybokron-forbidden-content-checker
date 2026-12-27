@@ -8,8 +8,13 @@ final class CsrfTokenManager
 {
     private const SESSION_KEY = '_csrf_token';
 
+    /** Empty without a session: visitors who are not logged in have nothing to protect. */
     public function token(): string
     {
+        if (!isset($_SESSION[self::SESSION_KEY]) && session_status() !== PHP_SESSION_ACTIVE) {
+            return '';
+        }
+
         if (!isset($_SESSION[self::SESSION_KEY]) || !is_string($_SESSION[self::SESSION_KEY])) {
             $_SESSION[self::SESSION_KEY] = bin2hex(random_bytes(32));
         }

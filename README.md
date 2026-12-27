@@ -253,6 +253,7 @@ php bin/user.php create <email> <admin|analyst|viewer>
 php bin/user.php password <email>     # also ends all sessions and tokens of the account
 php bin/user.php role <email> <admin|analyst|viewer>
 php bin/user.php revoke <email>       # ends all sessions and tokens
+php bin/user.php disable <email>      # or enable
 ```
 
 Accounts that still have the example password of versions up to 3.3.0 cannot log in; set a new one with `password`.

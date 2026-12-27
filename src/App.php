@@ -91,7 +91,9 @@ final class App
             $this->logger,
             $totpService,
             (string) $config['session_name'],
-            (string) $config['app_secret']
+            (string) $config['app_secret'],
+            (int) $config['session_idle_sec'],
+            (int) $config['session_max_sec']
         );
         $this->userService = new UserService($this->db->pdo(), $this->authService);
 

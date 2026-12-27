@@ -21,6 +21,10 @@ final class FeatureController extends ApiController
         }
 
         $locale = $this->app->translator()->resolveLocale($request, $user['locale'] ?? null);
+        if (!$this->requireCsrf($request, $locale)) {
+            return;
+        }
+
         $payload = $request->json();
         $domain = trim((string) ($payload['domain'] ?? ''));
 
@@ -59,6 +63,10 @@ final class FeatureController extends ApiController
         }
 
         $locale = $this->app->translator()->resolveLocale($request, $user['locale'] ?? null);
+        if (!$this->requireCsrf($request, $locale)) {
+            return;
+        }
+
         $payload = $request->json();
         $content = (string) ($payload['content'] ?? '');
         $format = (string) ($payload['format'] ?? 'auto');

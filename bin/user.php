@@ -14,6 +14,7 @@ Usage:
   php bin/user.php password <email>        Changes the password, ends all sessions and tokens
   php bin/user.php role <email> <admin|analyst|viewer>
   php bin/user.php revoke <email>          Ends all sessions and tokens
+  php bin/user.php disable|enable <email>
 
 Passwords are read from the terminal or from standard input, never from an argument.
 
@@ -55,7 +56,14 @@ try {
     switch ($command) {
         case 'list':
             foreach ($users->listUsers() as $user) {
-                printf("[%d] %s role=%s mfa=%s\n", $user['id'], $user['email'], $user['roles'] ?: '-', $user['mfa_enabled'] ? 'on' : 'off');
+                printf(
+                    "[%d] %s role=%s mfa=%s%s\n",
+                    $user['id'],
+                    $user['email'],
+                    $user['roles'] ?: '-',
+                    $user['mfa_enabled'] ? 'on' : 'off',
+                    $user['is_active'] ? '' : ' disabled'
+                );
             }
             break;
         case 'create':
@@ -73,6 +81,11 @@ try {
         case 'revoke':
             $users->revoke($email);
             echo 'Sessions and tokens ended.' . PHP_EOL;
+            break;
+        case 'disable':
+        case 'enable':
+            $users->setActive($email, $command === 'enable');
+            echo 'Account ' . $command . 'd.' . PHP_EOL;
             break;
         default:
             echo USAGE;

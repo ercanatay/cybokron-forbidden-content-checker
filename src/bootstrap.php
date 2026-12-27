@@ -46,28 +46,11 @@ if (!class_exists(App::class)) {
 function fcc_bootstrap(): array
 {
     $config = Config::load();
-
-    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443)
-        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-
-    session_name((string) $config['session_name']);
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => '/',
-        'domain' => '',
-        'secure' => $https,
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
-
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_start();
-    }
+    $request = Request::fromGlobals();
+    fcc_resume_session($config, $request);
 
     $app = new App($config);
     $router = new Router();
-    $request = Request::fromGlobals();
 
     $ui = new UiController($app);
     $auth = new AuthController($app);
@@ -141,6 +124,58 @@ function fcc_bootstrap(): array
     $router->add('GET', '/api/v1/dashboard', [$featureController, 'dashboard']);
 
     return [$app, $router, $request];
+}
+
+/**
+ * Prepares sessions and continues the one of the request. A session starts only with a login:
+ * otherwise every anonymous request would leave a file behind.
+ *
+ * @param array<string, mixed> $config
+ */
+function fcc_resume_session(array $config, Request $request): void
+{
+    if (PHP_SAPI === 'cli' || $request->bearerToken() !== null) {
+        return;
+    }
+
+    // Own directory: other applications of the server share the default one and their sessions
+    // must not be valid here.
+    $directory = dirname((string) $config['db_path']) . '/sessions';
+    if (!is_dir($directory)) {
+        @mkdir($directory, 0700, true);
+    }
+    ini_set('session.save_handler', 'files');
+    ini_set('session.save_path', $directory);
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
+    ini_set('session.gc_maxlifetime', (string) $config['session_max_sec']);
+    ini_set('session.gc_probability', '1');
+    ini_set('session.gc_divisor', '100');
+    session_cache_limiter('');
+
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443)
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+
+    session_name((string) $config['session_name']);
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'domain' => '',
+        'secure' => $https,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+
+    if ($request->cookie((string) $config['session_name']) === null) {
+        return;
+    }
+
+    session_start();
+    if ($_SESSION === []) {
+        // Unknown or expired cookie.
+        session_destroy();
+    }
 }
 
 /**

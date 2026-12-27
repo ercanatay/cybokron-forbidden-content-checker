@@ -54,6 +54,14 @@ final class Request
         return null;
     }
 
+    /** The token of an "Authorization: Bearer" header; an empty string if the header has none. */
+    public function bearerToken(): ?string
+    {
+        return preg_match('/^Bearer(?:\s+(.*))?$/isD', trim($this->header('Authorization') ?? ''), $match) === 1
+            ? trim($match[1] ?? '')
+            : null;
+    }
+
     public function query(string $key, ?string $default = null): ?string
     {
         $value = $this->get[$key] ?? $default;

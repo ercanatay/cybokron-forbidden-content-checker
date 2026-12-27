@@ -17,6 +17,19 @@ final class AuthController extends ApiController
             return;
         }
 
+        // A form on another site can send any other type, and would log the visitor in as somebody else.
+        if (preg_match('~^application/json\s*(?:;|$)~i', $request->header('Content-Type') ?? '') !== 1) {
+            Response::envelopeError(
+                'unsupported_media_type',
+                $this->app->translator()->t('error.validation', $locale),
+                $locale,
+                Utils::traceId(),
+                ['contentType' => 'application/json'],
+                415
+            );
+            return;
+        }
+
         $payload = $request->json();
         $email = trim((string) ($payload['email'] ?? ''));
         $password = (string) ($payload['password'] ?? '');

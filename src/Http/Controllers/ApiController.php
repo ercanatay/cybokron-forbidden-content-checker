@@ -12,6 +12,9 @@ use ForbiddenChecker\Support\Utils;
 
 abstract class ApiController
 {
+    /** How the request of requireAuth() was authenticated: "session" or "token". */
+    private string $authType = 'session';
+
     public function __construct(protected readonly App $app)
     {
     }
@@ -70,6 +73,8 @@ abstract class ApiController
             return null;
         }
 
+        $this->authType = (string) $user['auth_type'];
+
         return $user;
     }
 
@@ -81,8 +86,8 @@ abstract class ApiController
             return true;
         }
 
-        $authHeader = $request->header('Authorization') ?? '';
-        if (str_starts_with(strtolower($authHeader), 'bearer ')) {
+        // Browsers never add a token on their own. The header alone proves nothing.
+        if ($this->authType === 'token') {
             return true;
         }
 
