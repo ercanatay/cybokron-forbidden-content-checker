@@ -16,6 +16,7 @@ use ForbiddenChecker\Http\Controllers\FeatureController;
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Http\Response;
 use ForbiddenChecker\Http\Router;
+use ForbiddenChecker\Support\ConfigurationException;
 use ForbiddenChecker\Support\Utils;
 
 if (!class_exists(App::class)) {
@@ -147,6 +148,11 @@ function fcc_handle_exception(\Throwable $e): void
 {
     $traceId = Utils::traceId();
     error_log('[fcc ' . $traceId . '] ' . $e);
+
+    if ($e instanceof ConfigurationException) {
+        Response::envelopeError('setup_required', 'The application is not set up yet. See the server log.', 'en-US', $traceId, [], 503);
+        return;
+    }
 
     Response::envelopeError('internal_error', 'An internal error occurred.', 'en-US', $traceId, [], 500);
 }

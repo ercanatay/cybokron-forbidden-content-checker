@@ -8,6 +8,7 @@ use ForbiddenChecker\Domain\Analytics\DashboardService;
 use ForbiddenChecker\Domain\Analytics\TrendService;
 use ForbiddenChecker\Domain\Auth\AuthService;
 use ForbiddenChecker\Domain\Auth\TotpService;
+use ForbiddenChecker\Domain\Auth\UserService;
 use ForbiddenChecker\Domain\I18n\Translator;
 use ForbiddenChecker\Domain\Scan\BulkImportService;
 use ForbiddenChecker\Domain\Scan\ResultScorer;
@@ -28,6 +29,7 @@ use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
 use ForbiddenChecker\Infrastructure\Observability\MetricsService;
 use ForbiddenChecker\Infrastructure\Queue\QueueService;
+use ForbiddenChecker\Infrastructure\Security\Credentials;
 use ForbiddenChecker\Infrastructure\Security\CsrfTokenManager;
 use ForbiddenChecker\Infrastructure\Security\RateLimiter;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
@@ -35,6 +37,7 @@ use ForbiddenChecker\Infrastructure\Update\CommandRunner;
 use ForbiddenChecker\Infrastructure\Update\GitHubReleaseClient;
 use ForbiddenChecker\Infrastructure\Update\UpdateStateRepository;
 use ForbiddenChecker\Infrastructure\Update\VersionComparator;
+use ForbiddenChecker\Support\ConfigurationException;
 use PDO;
 
 final class App
@@ -45,6 +48,7 @@ final class App
     private CsrfTokenManager $csrfTokenManager;
     private RateLimiter $rateLimiter;
     private AuthService $authService;
+    private UserService $userService;
     private ScanService $scanService;
     private QueueService $queueService;
     private MetricsService $metricsService;
@@ -62,6 +66,10 @@ final class App
      */
     public function __construct(private readonly array $config)
     {
+        if (!Credentials::isUsableSecret((string) $config['app_secret'])) {
+            throw new ConfigurationException('FCC_APP_SECRET is not set or is a published example value. Set a long random value.');
+        }
+
         $this->db = new Database((string) $config['db_path']);
         $this->logger = new Logger((string) $config['log_file'], (bool) $config['app_debug']);
         $this->translator = new Translator($config, dirname(__DIR__) . '/locales');
@@ -82,6 +90,7 @@ final class App
             (string) $config['session_name'],
             (string) $config['app_secret']
         );
+        $this->userService = new UserService($this->db->pdo(), $this->authService);
 
         $urlNormalizer = new UrlNormalizer();
         $ssrfGuard = new SsrfGuard((bool) $config['allow_private_network']);
@@ -188,6 +197,11 @@ final class App
     public function auth(): AuthService
     {
         return $this->authService;
+    }
+
+    public function users(): UserService
+    {
+        return $this->userService;
     }
 
     public function scan(): ScanService

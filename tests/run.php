@@ -34,6 +34,10 @@ foreach (array_keys(getenv()) as $name) {
     }
 }
 
+// There are no built-in credentials; the suite brings its own.
+putenv('FCC_APP_SECRET=test-secret-' . bin2hex(random_bytes(16)));
+putenv('FCC_ADMIN_PASSWORD=Test-Admin-Password-1!');
+
 $tests = [
     ForbiddenChecker\Tests\ConfigTest::class,
     ForbiddenChecker\Tests\UrlNormalizerTest::class,
@@ -48,6 +52,7 @@ $tests = [
     ForbiddenChecker\Tests\UpdateServiceTest::class,
     ForbiddenChecker\Tests\UpdateApplierTest::class,
     ForbiddenChecker\Tests\AuthServiceTest::class,
+    ForbiddenChecker\Tests\FirstRunTest::class,
     ForbiddenChecker\Tests\TagServiceTest::class,
     ForbiddenChecker\Tests\BulkImportServiceTest::class,
     ForbiddenChecker\Tests\ScheduleServiceTest::class,

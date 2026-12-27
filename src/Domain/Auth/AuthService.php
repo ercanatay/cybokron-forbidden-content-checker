@@ -6,6 +6,7 @@ namespace ForbiddenChecker\Domain\Auth;
 
 use ForbiddenChecker\Http\Request;
 use ForbiddenChecker\Infrastructure\Logging\Logger;
+use ForbiddenChecker\Infrastructure\Security\Credentials;
 use PDO;
 
 final class AuthService
@@ -82,6 +83,11 @@ final class AuthService
             ? (string) $user['password_hash']
             : $this->resolveDummyVerifyHash();
         $verified = password_verify($password, $hashToVerify);
+        if ($user && $verified && Credentials::isPublishedPassword($password)) {
+            // Accounts seeded by earlier versions may still have it.
+            $this->logger->warning('Login refused: the account still has the published example password. Run php bin/user.php password <email>.', ['userId' => (int) $user['id']]);
+            $verified = false;
+        }
 
         if (!$user || !$verified) {
             $this->audit(null, 'auth.login.failed', ['email' => $email, 'ip' => $ip]);

@@ -85,7 +85,7 @@ final class AuthServiceTest extends TestCase
     {
         $user = $this->authService->login(
             'admin@example.com',
-            getenv('FCC_ADMIN_PASSWORD') ?: 'admin123!ChangeNow',
+            (string) getenv('FCC_ADMIN_PASSWORD'),
             null,
             '127.0.0.1',
             'TestAgent'

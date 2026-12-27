@@ -187,16 +187,24 @@ tests/
 
 ```bash
 cp .env.example .env
+# Set FCC_APP_SECRET (long random value) and FCC_ADMIN_PASSWORD (at least 12 characters) in .env
+php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'
 php -S 127.0.0.1:8080 -t public
 ```
+
+There are no built-in credentials. Without these two settings the application answers `503 setup_required`; the server log names the missing one.
 
 Open: `http://127.0.0.1:8080`
 
 ### Docker
 
 ```bash
+export FCC_APP_SECRET="$(openssl rand -hex 32)"   # keep this value, it must stay the same
+export FCC_ADMIN_PASSWORD='...'                   # at least 12 characters
 docker compose up --build
 ```
+
+The port is bound to `127.0.0.1`. Put a reverse proxy with TLS in front of it to publish the service.
 
 Open: `http://127.0.0.1:8080`
 
@@ -216,11 +224,11 @@ See: `.env.example`
 - Variables that already exist in the process environment take precedence over `.env`.
 - Values are literal: one pair of surrounding quotes is removed; there is no interpolation or inline comment support.
 - Relative `FCC_DB_PATH` / `FCC_LOG_FILE` values are resolved against the project root.
-- `FCC_ADMIN_EMAIL` / `FCC_ADMIN_PASSWORD` only seed the account on first run; changing them later does not update an existing user.
+- `FCC_ADMIN_EMAIL` / `FCC_ADMIN_PASSWORD` create the first administrator while there are no accounts. Changing them later has no effect; use `php bin/user.php`.
 
 Most important variables:
 
-- `FCC_APP_SECRET`: required; rotate in production
+- `FCC_APP_SECRET`: required, no default; published example values are refused. Changing it invalidates all API tokens
 - `FCC_DB_PATH`: SQLite path (default `storage/checker.sqlite`)
 - `FCC_LOG_FILE`: log output path
 - `FCC_DEFAULT_LOCALE`: default locale (recommended `en-US`)
@@ -233,12 +241,21 @@ Most important variables:
 - `FCC_UPDATE_REQUIRE_APPROVAL`: require admin approval before apply (default `1`)
 - `FCC_UPDATE_ALLOW_ZIP_FALLBACK`: fallback to release zip when git update fails (default `1`)
 - `FCC_GITHUB_TOKEN`: optional GitHub token to reduce API rate-limit issues
-- `FCC_ADMIN_EMAIL` / `FCC_ADMIN_PASSWORD`: bootstrap admin account
+- `FCC_ADMIN_EMAIL` / `FCC_ADMIN_PASSWORD`: first administrator, see above
 
-Default bootstrap credentials (change immediately):
+### Accounts
 
-- Email: `admin@example.com`
-- Password: `admin123!ChangeNow`
+Accounts are managed on the command line:
+
+```bash
+php bin/user.php list
+php bin/user.php create <email> <admin|analyst|viewer>
+php bin/user.php password <email>     # also ends all sessions and tokens of the account
+php bin/user.php role <email> <admin|analyst|viewer>
+php bin/user.php revoke <email>       # ends all sessions and tokens
+```
+
+Accounts that still have the example password of versions up to 3.3.0 cannot log in; set a new one with `password`.
 
 ## Security Model
 

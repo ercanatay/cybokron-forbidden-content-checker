@@ -50,7 +50,7 @@ final class Config
             'app_name' => self::string('FCC_APP_NAME', 'Cybokron Forbidden Content Checker v3'),
             'app_env' => self::string('FCC_APP_ENV', 'production'),
             'app_debug' => self::bool('FCC_APP_DEBUG', false),
-            'app_secret' => self::string('FCC_APP_SECRET', 'change-me-in-production'),
+            'app_secret' => self::string('FCC_APP_SECRET', ''),
             'default_locale' => in_array($defaultLocale, self::SUPPORTED_LOCALES, true) ? $defaultLocale : 'en-US',
             'db_path' => self::path($root, self::string('FCC_DB_PATH', 'storage/checker.sqlite')),
             'log_file' => self::path($root, self::string('FCC_LOG_FILE', 'storage/logs/app.log')),
