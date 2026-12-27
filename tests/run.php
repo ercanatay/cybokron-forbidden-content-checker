@@ -61,6 +61,7 @@ $tests = [
     ForbiddenChecker\Tests\SafeHttpClientTest::class,
     ForbiddenChecker\Tests\ScanPipelineTest::class,
     ForbiddenChecker\Tests\ReportExporterTest::class,
+    ForbiddenChecker\Tests\LoggerTest::class,
     ForbiddenChecker\Tests\ConcurrencyTest::class,
     ForbiddenChecker\Tests\HttpApiTest::class,
     ForbiddenChecker\Tests\SessionSecurityTest::class,
