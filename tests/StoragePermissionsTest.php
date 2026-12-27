@@ -64,9 +64,15 @@ final class StoragePermissionsTest extends TestCase
             . '(new ForbiddenChecker\Infrastructure\Logging\Logger($config["log_file"]))->info("x"); clearstatcache();'
             . 'foreach (["", "/logs", "/reports", "/checker.sqlite", "/checker.sqlite-wal", "/logs/app.log"] as $path) { $modes[$path] = @fileperms(' . var_export($root . '/storage', true) . ' . $path) & 0777; }'
             . 'echo json_encode($modes);';
-        $process = proc_open([PHP_BINARY, '-r', $code], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', '/dev/stderr', 'w']], $pipes, null, ['FCC_DB_PATH' => $dbPath] + getenv());
-        $this->loaded = (array) json_decode((string) stream_get_contents($pipes[1]), true);
-        $this->assertSame(0, proc_close($process));
+        // A file, because /dev/stderr cannot be opened everywhere, e.g. not if it is a socket.
+        $errors = $this->tmpDir() . '/permissions.err';
+        $process = proc_open([PHP_BINARY, '-r', $code], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', $errors, 'w']], $pipes, null, ['FCC_DB_PATH' => $dbPath] + getenv());
+        $this->assertTrue(is_resource($process), 'Could not start PHP.');
+        $output = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $this->assertSame(0, proc_close($process), $output . file_get_contents($errors));
+        $this->loaded = (array) json_decode($output, true);
+        $this->assertSame(6, count($this->loaded), $output . file_get_contents($errors));
         clearstatcache();
     }
 

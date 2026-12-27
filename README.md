@@ -616,7 +616,7 @@ Checks currently included:
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 
-In v3.3.1 it makes 3515 assertions with Chrome and Apache installed. Without them the interface or `.htaccess` test is skipped, and the last line says so.
+In v3.3.1 it makes 3558 assertions with Chrome and Apache installed. Without them the interface or `.htaccess` test is skipped, and the last line says so.
 
 GitHub Actions CI pipeline:
 
