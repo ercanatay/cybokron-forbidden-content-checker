@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Massenimport fehlgeschlagen.",
     "app.locale_select": "Sprache auswählen",
     "app.loading": "Wird geladen...",
+    "app.no_script": "Diese Anwendung benötigt JavaScript. Aktivieren Sie es in Ihrem Browser und laden Sie die Seite neu.",
     "action.close": "Schließen",
     "action.cancel": "Abbrechen",
     "nav.skip": "Zum Inhalt springen",

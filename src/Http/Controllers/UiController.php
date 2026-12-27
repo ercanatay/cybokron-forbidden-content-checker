@@ -46,6 +46,11 @@ final class UiController extends ApiController
             . '<path fill="#fff" d="M7 8h16v4H7zM7 16h5v4H7zM7 24h20v4H7z"/><path fill="#FFE27A" d="M14 13.5h15v9H14z"/></svg>'
         );
 
+        // app.js draws everything. Without JavaScript only this is shown.
+        $text = static fn (string $key): string => htmlspecialchars($messages[$key], ENT_QUOTES, 'UTF-8');
+        $noScript = '<noscript><main class="splash"><img class="mark-sq" src="' . $icon . '" alt="">'
+            . '<h1>' . $text('app.title') . '</h1><p>' . $text('app.no_script') . '</p></main></noscript>';
+
         $html = '<!doctype html>
 <html ' . $langDir . '>
 <head>
@@ -57,7 +62,7 @@ final class UiController extends ApiController
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-  <div class="app" id="app" ' . $langDir . '></div>
+  <div class="app" id="app" ' . $langDir . '>' . $noScript . '</div>
   <div class="app overlay" id="overlayHost" ' . $langDir . '>
     <div class="toasts" id="noticeHost" role="status" aria-live="polite"></div>
   </div>

@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Importazione massiva non riuscita.",
     "app.locale_select": "Seleziona lingua",
     "app.loading": "Caricamento...",
+    "app.no_script": "Questa applicazione richiede JavaScript. Attivalo nel tuo browser e ricarica la pagina.",
     "action.close": "Chiudi",
     "action.cancel": "Annulla",
     "nav.skip": "Vai al contenuto",

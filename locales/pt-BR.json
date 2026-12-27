@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Falha na importação em massa.",
     "app.locale_select": "Selecionar idioma",
     "app.loading": "Carregando...",
+    "app.no_script": "Ative o JavaScript no seu navegador e recarregue a página. Este aplicativo precisa dele para funcionar.",
     "action.close": "Fechar",
     "action.cancel": "Cancelar",
     "nav.skip": "Ir para o conteúdo",

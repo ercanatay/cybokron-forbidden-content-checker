@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Échec de l'importation en masse.",
     "app.locale_select": "Choisir la langue",
     "app.loading": "Chargement...",
+    "app.no_script": "Cette application nécessite JavaScript. Activez-le dans votre navigateur, puis rechargez la page.",
     "action.close": "Fermer",
     "action.cancel": "Annuler",
     "nav.skip": "Aller au contenu",

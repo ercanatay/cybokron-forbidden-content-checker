@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Toplu içe aktarma başarısız oldu.",
     "app.locale_select": "Dil seçin",
     "app.loading": "Yükleniyor...",
+    "app.no_script": "Bu uygulama JavaScript gerektiriyor. Tarayıcınızda JavaScript'i etkinleştirin ve sayfayı yenileyin.",
     "action.close": "Kapat",
     "action.cancel": "İptal",
     "nav.skip": "İçeriğe geç",

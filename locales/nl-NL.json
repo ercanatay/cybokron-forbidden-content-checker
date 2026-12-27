@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Bulk import mislukt.",
     "app.locale_select": "Taal selecteren",
     "app.loading": "Laden...",
+    "app.no_script": "Deze toepassing heeft JavaScript nodig. Schakel het in uw browser in en laad de pagina opnieuw.",
     "action.close": "Sluiten",
     "action.cancel": "Annuleren",
     "nav.skip": "Naar inhoud springen",

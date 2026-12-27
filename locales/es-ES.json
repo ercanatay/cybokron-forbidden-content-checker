@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Error en la importación masiva.",
     "app.locale_select": "Seleccionar idioma",
     "app.loading": "Cargando...",
+    "app.no_script": "Para usar esta aplicación se necesita JavaScript. Actívalo en tu navegador y vuelve a cargar la página.",
     "action.close": "Cerrar",
     "action.cancel": "Cancelar",
     "nav.skip": "Ir al contenido",

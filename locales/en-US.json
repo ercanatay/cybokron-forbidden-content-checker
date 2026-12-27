@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "Bulk import failed.",
     "app.locale_select": "Select language",
     "app.loading": "Loading...",
+    "app.no_script": "This application needs JavaScript. Turn it on in your browser and reload the page.",
     "action.close": "Close",
     "action.cancel": "Cancel",
     "nav.skip": "Skip to content",

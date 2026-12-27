@@ -115,6 +115,7 @@
     "error.bulk_import_failed": "فشل الاستيراد الجماعي.",
     "app.locale_select": "اختيار اللغة",
     "app.loading": "جارٍ التحميل...",
+    "app.no_script": "يجب تفعيل JavaScript لتشغيل هذا التطبيق. فعّله في متصفحك ثم أعد تحميل الصفحة.",
     "action.close": "إغلاق",
     "action.cancel": "إلغاء",
     "nav.skip": "تخطَّ إلى المحتوى",

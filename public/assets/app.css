@@ -269,6 +269,7 @@ dialog.dialog::backdrop{background:var(--scrim,rgba(18,25,28,.52))}
 .loading-t{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15px}
 .splash{min-height:100vh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;color:var(--muted)}
 .splash .mark-sq{width:56px;height:56px}
+.splash :is(h1,p){max-width:46ch;text-align:center}
 
 /* 12. Login ---------------------------------------------------------------------- */
 .login{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
