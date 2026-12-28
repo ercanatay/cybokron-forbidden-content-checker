@@ -49,6 +49,7 @@ final class ReportExporterTest extends TestCase
         $pdf = (string) file_get_contents($exporter->export(1, 'pdf')['path']);
         $this->assertTrue(str_starts_with($pdf, '%PDF-') && str_contains($pdf, 'Match Rows: 1)'), 'Clean targets must not count as matches.');
         $this->testPdfSignature($pdo, $exporter, $signer, $dir);
+        $this->testDetachedSignature($pdo, $exporter, $signer, $dir);
         $this->testFormulasAreText($pdo, $exporter);
         $this->testSuppressedMatchesAreCounted($pdo, $exporter);
     }
@@ -112,12 +113,7 @@ final class ReportExporterTest extends TestCase
         file_put_contents($dir . '/changed.pdf', str_replace('Match Rows: 1)', 'Match Rows: 0)', $pdf));
         file_put_contents($dir . '/certificate.pem', $certificate);
         file_put_contents($dir . '/public.pem', (openssl_pkey_get_details(openssl_pkey_get_public($certificate)) ?: [])['key']);
-        $verify = function (string ...$arguments): array {
-            // Without FCC_APP_SECRET, as on the computer of somebody who received the report.
-            $process = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/verify-report.php', ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string) getenv('PATH')]);
-            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-            return [proc_close($process), $output];
-        };
+        $verify = $this->verify(...);
 
         foreach (['certificate.pem', 'public.pem'] as $key) {
             [$code, $output] = $verify($dir . '/genuine.pdf', '--key', $dir . '/' . $key);
@@ -131,6 +127,83 @@ final class ReportExporterTest extends TestCase
         foreach ([[], [$dir . '/genuine.pdf', '--key'], [$dir . '/genuine.pdf', '--key', $dir . '/missing.pem'], [$dir . '/genuine.pdf', '--key', $dir . '/broken.pem']] as $arguments) {
             $this->assertSame(2, $verify(...$arguments)[0]);
         }
+    }
+
+    /** @return array{0: int, 1: string} Exit code and output of bin/verify-report.php */
+    private function verify(string ...$arguments): array
+    {
+        // Without FCC_APP_SECRET, as on the computer of somebody who received the report.
+        return $this->command(PHP_BINARY, dirname(__DIR__) . '/bin/verify-report.php', ...$arguments);
+    }
+
+    /** @return array{0: int, 1: string} */
+    private function command(string ...$command): array
+    {
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string) getenv('PATH')]);
+        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+
+        return [proc_close($process), $output];
+    }
+
+    /** CSV, JSON and XLSX have their signature in a separate file. */
+    private function testDetachedSignature(PDO $pdo, ReportExporter $exporter, ReportSigner $signer, string $dir): void
+    {
+        $certificate = (string) $signer->certificate();
+        $other = (string) (new ReportSigner($dir . '/other/key.pem'))->certificate();
+        file_put_contents($dir . '/other.pem', $other);
+        $openssl = trim((string) shell_exec('command -v openssl'));
+
+        foreach (['csv', 'json', 'xlsx'] as $format) {
+            $report = (string) file_get_contents($exporter->export(1, $format)['path']);
+            $signature = $exporter->sign($report);
+            $this->assertTrue(ReportSigner::verify($report, $signature, $certificate) && !ReportSigner::verify($report, $signature, $other), $format);
+
+            $file = $dir . '/received.' . $format;
+            file_put_contents($file, $report);
+            file_put_contents($file . '.sig', $signature);
+            file_put_contents($dir . '/header.txt', base64_encode($signature) . "\n");
+            $changed = $dir . '/changed.' . $format;
+            $byte = intdiv(strlen($report), 2);
+            file_put_contents($changed, substr_replace($report, chr(ord($report[$byte]) ^ 1), $byte, 1));
+            $longer = $dir . '/longer.' . $format;
+            file_put_contents($longer, $report . "\n");
+
+            foreach (['certificate.pem', 'public.pem'] as $key) {
+                [$code, $output] = $this->verify($file, '--key', $dir . '/' . $key);
+                $this->assertTrue($code === 0 && str_starts_with($output, 'VALID: received.' . $format . ' is unchanged, SHA-256 ' . hash('sha256', $report)), $output);
+            }
+            $this->assertSame(0, $this->verify($file, '--signature', $dir . '/header.txt', '--key', $dir . '/public.pem')[0], 'The value of the header is accepted.');
+            foreach ([[$changed, 'certificate.pem'], [$longer, 'certificate.pem'], [$file, 'other.pem']] as [$path, $key]) {
+                [$code, $output] = $this->verify($path, '--signature', $file . '.sig', '--key', $dir . '/' . $key);
+                $this->assertTrue($code === 1 && str_starts_with($output, 'NOT VALID'), basename($path) . ', ' . $key . ': ' . $output);
+            }
+
+            // The command in docs/SECURITY.md, for people without PHP.
+            if ($openssl !== '') {
+                foreach ([[$file, 'certificate.pem', true], [$changed, 'certificate.pem', false], [$file, 'other.pem', false]] as [$path, $key, $genuine]) {
+                    [$code, $output] = $this->command($openssl, 'cms', '-verify', '-binary', '-inform', 'DER', '-in', $file . '.sig', '-content', $path, '-nointern', '-certfile', $dir . '/' . $key, '-noverify', '-out', '/dev/null');
+                    $this->assertSame($genuine, $code === 0, $output);
+                }
+            }
+        }
+
+        // Nothing that is no signature passes, and what cannot be checked is not called valid.
+        file_put_contents($dir . '/empty.sig', '');
+        file_put_contents($dir . '/text.sig', 'not Base64!');
+        foreach (['empty.sig', 'text.sig'] as $broken) {
+            $this->assertSame(1, $this->verify($dir . '/received.csv', '--signature', $dir . '/' . $broken, '--key', $dir . '/public.pem')[0], $broken);
+        }
+        $this->assertSame(2, $this->verify($dir . '/changed.csv', '--key', $dir . '/public.pem')[0], 'Without a signature nothing can be said.');
+        $this->assertSame(2, $this->verify($dir . '/received.csv', '--key', $dir . '/public.pem', '--data', $dir . '/new.json')[0]);
+        $this->assertSame(2, $this->verify($dir . '/genuine.pdf', '--key', $dir . '/public.pem', '--signature', $dir . '/received.csv.sig')[0]);
+
+        // A signature that is fetched later belongs to the same bytes.
+        $zip = new \ZipArchive();
+        $zip->open($exporter->export(1, 'xlsx')['path']);
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $this->assertSame('1980-01-01', date('Y-m-d', $zip->statIndex($i)['mtime']), 'The time of the download must not be part of the file.');
+        }
+        $this->assertSame([], glob($dir . '/scan-*.*.*') ?: [], 'No temporary file is left.');
     }
 
     /** Poppler, if it is installed. */

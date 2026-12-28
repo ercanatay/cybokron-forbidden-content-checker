@@ -28,6 +28,16 @@ final class RepositoryTest extends TestCase
         $this->assertTrue($users[1] !== [] && !in_array(explode(':', end($users[1]))[0], ['0', 'root'], true), 'The container must not run as root.');
         $this->assertTrue(preg_match('/^FROM \S+@sha256:[0-9a-f]{64}$/m', $dockerfile) === 1, 'Pin the base image.');
 
+        // What is pinned gets no updates by itself, so Dependabot has to know every such file.
+        $dependabot = (string) file_get_contents($root . '/.github/dependabot.yml');
+        $this->assertSame(1, preg_match('/^version: 2$/m', $dependabot));
+        preg_match_all('/^  - package-ecosystem: (\S+)\n    directory: \/\n    schedule:\n      interval: weekly$/m', $dependabot, $ecosystems);
+        $this->assertSame(['docker', 'github-actions', 'composer'], $ecosystems[1]);
+        $this->assertSame(count($ecosystems[1]), substr_count($dependabot, 'package-ecosystem:'));
+        // The version of PHP in the image must be one that CI tests.
+        $this->assertSame(1, preg_match('/^FROM php:(\d+\.\d+)-apache@/m', $dockerfile, $image));
+        $this->assertTrue(str_contains((string) file_get_contents($root . '/.github/workflows/ci.yml'), "php-version: '$image[1]'"), 'CI tests another version of PHP than the image has.');
+
         // A release is named everywhere.
         $version = trim((string) file_get_contents($root . '/VERSION'));
         $this->assertTrue(str_contains((string) file_get_contents($root . '/README.md'), "Current release: **[v$version](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v$version)**"), 'README.md: current release');

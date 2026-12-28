@@ -6,6 +6,7 @@ namespace ForbiddenChecker\Tests;
 
 use ForbiddenChecker\Domain\Scan\TagService;
 use ForbiddenChecker\Infrastructure\Db\Database;
+use ForbiddenChecker\Infrastructure\Export\SignedPdf;
 use ForbiddenChecker\Infrastructure\Security\ReportSigner;
 
 /**
@@ -101,6 +102,24 @@ final class HttpApiTest extends TestCase
         $this->assertSame([200, $certificate], array_values(array_intersect_key($this->request('GET', '/api/v1/reports/certificate'), ['status' => 1, 'body' => 1])));
         clearstatcache();
         $this->assertSame([0700, 0600], [fileperms(dirname($keyFile)) & 0777, fileperms($keyFile) & 0777]);
+
+        // Reports carry a signature for exactly the bytes that were sent.
+        foreach (['csv', 'json', 'xlsx'] as $format) {
+            $report = $this->request('GET', "/api/v1/reports/$scanId.$format", null, $bearer);
+            $this->assertSame([200, 'attachment; filename="scan-' . $scanId . '.' . $format . '"', (string) strlen($report['body'])], [$report['status'], $report['headers']['content-disposition'], $report['headers']['content-length']]);
+            $header = (string) base64_decode($report['headers']['x-fcc-report-signature'] ?? '', true);
+            $this->assertTrue(ReportSigner::verify($report['body'], $header, $certificate) && !ReportSigner::verify($report['body'] . ' ', $header, $certificate), $format);
+            $file = $this->request('GET', "/api/v1/reports/$scanId.$format.sig", null, $bearer);
+            $this->assertSame([200, 'application/pkcs7-signature', 'attachment; filename="scan-' . $scanId . '.' . $format . '.sig"'], [$file['status'], $file['headers']['content-type'], $file['headers']['content-disposition']]);
+            $this->assertTrue(ReportSigner::verify($report['body'], $file['body'], $certificate), $format);
+        }
+        $pdf = $this->request('GET', "/api/v1/reports/$scanId.pdf", null, $bearer);
+        $this->assertTrue(SignedPdf::verify($pdf['body'], $certificate) !== null && !isset($pdf['headers']['x-fcc-report-signature']), 'A PDF report contains its signature.');
+        $this->assertSame([404, 'signed_inside'], [($answer = $this->request('GET', "/api/v1/reports/$scanId.pdf.sig", null, $bearer))['status'], $answer['json']['error']['details']['reason']]);
+        foreach (["$scanId.exe", "$scanId.exe.sig", '999.csv', '999.csv.sig'] as $missing) {
+            $this->assertSame([422, 'report_export_failed'], [($answer = $this->request('GET', '/api/v1/reports/' . $missing, null, $bearer))['status'], $answer['json']['error']['code']], $missing);
+        }
+        $this->assertSame(401, $this->request('GET', "/api/v1/reports/$scanId.csv.sig")['status']);
 
         // Limits are named; an oversized body is not even parsed.
         foreach ([['sync' => true, 'field' => 'syncChecks', 'count' => 51], ['sync' => false, 'field' => 'targets', 'count' => 1001]] as $case) {

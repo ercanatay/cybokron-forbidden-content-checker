@@ -27,16 +27,21 @@
     "/api/v1/scans/1/results": { results: [] },
   };
 
-  const reply = (body, status = 200) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  // The browser reads the body of a real response in its own time, on a slow computer after settle().
+  // These bodies are there at once, so all that follows an answer has happened when settle() returns.
+  const reply = (body, status = 200, headers = {}, blob = null) => {
+    const text = typeof body === "string" ? body : JSON.stringify(body);
+    return Object.assign(new Response(text, { status, headers }), { json: async () => JSON.parse(text), blob: async () => blob });
+  };
   window.fetch = (url, options = {}) => (options.method === "GET" && answers[url]
     ? Promise.resolve(reply({ success: true, data: answers[url] }))
     : new Promise((resolve) => waiting.push({ url, resolve })));
-  const answer = async (url, body, status) => {
+  const answer = async (url, body, status, headers, blob) => {
     const at = waiting.findIndex((request) => request.url === url);
     if (at < 0) {
       throw new Error(`No request to ${url}`);
     }
-    waiting.splice(at, 1)[0].resolve(reply(body, status));
+    waiting.splice(at, 1)[0].resolve(reply(body, status, headers, blob));
     await settle();
   };
   const legacyAnswer = {
@@ -55,6 +60,22 @@
     );
   };
 
+  // Downloads and new tabs are recorded instead of carried out.
+  const saved = [];
+  const opened = [];
+  const { createObjectURL } = URL;
+  URL.createObjectURL = (blob) => {
+    saved.push({ blob });
+    return createObjectURL.call(URL, blob);
+  };
+  window.open = (url) => opened.push(url);
+  document.addEventListener("click", (event) => {
+    if (event.target.matches("a[download]")) {
+      event.preventDefault();
+      Object.assign(saved.at(-1), { name: event.target.download, url: event.target.href });
+    }
+  });
+
   const run = async () => {
     await settle();
     el("#targets").value = "a.example";
@@ -67,6 +88,7 @@
     await answer("/api/v1/scans", { success: true, data: { scan } }, 201);
     check("hidden matches are mentioned", el("#statsHost").textContent.includes(messages["stats.suppressed"].replace("{count}", "3")), el("#statsHost").textContent);
     check("the findings say what was checked", el("#findings").textContent.includes(messages["table.scope"]), el("#findings").textContent);
+    check("nothing is unverified after a complete scan", !el("#unverifiedNote"));
     check("both runs are open after the scan", !el("#startScan").disabled && !el("#runLegacy").disabled);
 
     el("#runLegacy").click();
@@ -85,6 +107,38 @@
       el("#findings").textContent.includes(messages["error.unexpected_response"]) && !el("#findings").textContent.includes("HTTP 200"),
       el("#findings").textContent
     );
+
+    // A site that did not answer has not resolved its findings.
+    answers["/api/v1/scans/2"] = { scan: { ...scan, id: 2, status: "failed", completed_count: 0, failed_count: 1 } };
+    answers["/api/v1/scans/2/results"] = { results: [{ id: 1, target: "a.example", status: "failed" }] };
+    el("#startScan").click();
+    await answer("/api/v1/scans", { success: true, data: answers["/api/v1/scans/2"] }, 201);
+    check("findings of an unread target are called unverified", el("#summary").textContent.includes(messages["stats.unverified"]), el("#summary").textContent);
+
+    // A report is saved under the name the server gives it. An error is a message on this page.
+    const report = "/api/v1/reports/2.xlsx";
+    const file = new Blob(["a,b"]);
+    const attachment = { "Content-Disposition": 'attachment; filename="scan-2.csv"' };
+    el("#export-xlsx").focus();
+    el("#export-xlsx").click();
+    check("an export waits for the server", el("#export-xlsx").disabled && !el("#export-pdf").disabled);
+    await answer(report, "a,b", 200, attachment, file);
+    check("a report is saved", saved.length === 1 && saved[0].name === "scan-2.csv" && saved[0].url.startsWith("blob:"), JSON.stringify(saved));
+    check("a report is saved unchanged", saved[0]?.blob === file);
+    check("the export button is ready again", !el("#export-xlsx").disabled && document.activeElement === el("#export-xlsx") && !el("body > a"), document.activeElement.id);
+    for (const [name, key, ...rest] of [
+      ["a failed export", "error.report_export_failed", { success: false, error: { code: "report_export_failed", message: "x" } }, 422],
+      ["a missing permission", "error.forbidden", { success: false, error: { code: "forbidden", message: "x" } }, 403],
+      ["the page of a proxy", "error.unexpected_response", "<h1>Login</h1>", 200],
+    ]) {
+      el("#export-xlsx").click();
+      await answer(report, ...rest);
+      check(`${name} is explained`, notice() === messages[key], notice());
+      checkAnnouncement(name, key, "alert");
+      check(`${name} can be tried again`, !el("#export-xlsx").disabled);
+    }
+    check("an export opens no tab and saves no error", opened.length === 0 && saved.length === 1, opened.join());
+    check("export buttons do not announce a new tab", el("#export-csv").textContent === "CSV", el("#export-csv").textContent);
 
     // While a button waits, its text changes and its height does not.
     const press = (selector, waitingText) => {
@@ -218,11 +272,10 @@
     check("the page respects its Content-Security-Policy", window.__cspViolations.length === 0, window.__cspViolations.join("; "));
   };
 
-  run().catch((error) => check("script", false, error.stack)).finally(() => {
-    const output = document.createElement("script");
-    output.type = "application/json";
-    output.id = "results";
-    output.textContent = JSON.stringify(results).replace(/</g, "\\u003c");
-    document.body.replaceChildren(output);
+  run().catch((error) => check(`script stopped after "${results.at(-1)?.name}"`, false, error.stack)).finally(() => {
+    // Not with fetch, which is replaced above. The test waits for this request.
+    const request = new XMLHttpRequest();
+    request.open("POST", "/results");
+    request.send(JSON.stringify(results));
   });
 })();

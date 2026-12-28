@@ -6,6 +6,7 @@ namespace ForbiddenChecker\Infrastructure\Notification;
 
 use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
+use ForbiddenChecker\Infrastructure\Security\SecretBox;
 use PDO;
 
 final class NotificationService
@@ -15,7 +16,8 @@ final class NotificationService
         private readonly Logger $logger,
         private readonly SafeHttpClient $webhookClient,
         private readonly string $defaultWebhookUrl,
-        private readonly string $webhookSecret,
+        #[\SensitiveParameter] private readonly string $webhookSecret,
+        private readonly SecretBox $secretBox,
         private readonly int $maxRetries,
         private readonly bool $emailEnabled,
         private readonly string $emailFrom
@@ -32,6 +34,40 @@ final class NotificationService
     }
 
     /**
+     * There is no interface for the table "webhooks": administrators write secrets into it as they
+     * are, and earlier versions left them so. They are encrypted at the next start.
+     */
+    public function encryptWebhookSecrets(): void
+    {
+        $plain = $this->pdo->query("SELECT id, secret FROM webhooks WHERE secret <> '' AND secret NOT LIKE 'enc:%'")->fetchAll();
+        if ($plain === []) {
+            return;
+        }
+
+        // Overwrites the old values in the file instead of only releasing their space.
+        $this->pdo->exec('PRAGMA secure_delete = ON');
+        foreach ($plain as $row) {
+            // The old value is compared, because another process may have been faster.
+            $this->pdo->prepare('UPDATE webhooks SET secret = :sealed WHERE id = :id AND secret = :plain')->execute([
+                ':sealed' => $this->secretBox->seal((string) $row['secret'], 'webhook:' . (int) $row['id']),
+                ':id' => (int) $row['id'],
+                ':plain' => (string) $row['secret'],
+            ]);
+        }
+        $this->pdo->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetchAll();
+    }
+
+    /** @return string|null null when the secret of this webhook cannot be read */
+    private function secretOf(int $id, string $stored): ?string
+    {
+        return match (true) {
+            $stored === '' => $this->webhookSecret,
+            SecretBox::isSealed($stored) => $this->secretBox->open($stored, 'webhook:' . $id),
+            default => $stored, // written after the start of this process
+        };
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     private function sendWebhook(int $scanJobId, array $payload): void
@@ -40,10 +76,13 @@ final class NotificationService
         if ($this->defaultWebhookUrl !== '') {
             $secrets[$this->defaultWebhookUrl] = $this->webhookSecret;
         }
-        foreach ($this->pdo->query('SELECT url, secret FROM webhooks WHERE is_active = 1')->fetchAll() as $row) {
+        foreach ($this->pdo->query('SELECT id, url, secret FROM webhooks WHERE is_active = 1')->fetchAll() as $row) {
             $url = trim((string) $row['url']);
             if ($url !== '') {
-                $secrets[$url] = (string) $row['secret'] !== '' ? (string) $row['secret'] : $this->webhookSecret;
+                $secrets[$url] = $this->secretOf((int) $row['id'], (string) $row['secret']);
+                if ($secrets[$url] === null) {
+                    $this->logger->warning('The secret of a webhook cannot be read. Was FCC_APP_SECRET changed? Store the secret in the table "webhooks" again.', ['webhookId' => (int) $row['id']]);
+                }
             }
         }
 
@@ -54,11 +93,16 @@ final class NotificationService
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         foreach ($secrets as $url => $secret) {
+            if ($secret === null) {
+                // Signed with another secret it would look forged to the receiver.
+                $this->record($scanJobId, (string) $url, false, ['eventId' => null, 'attempts' => 0, 'httpCode' => 0, 'error' => 'The secret of this webhook cannot be read.']);
+                continue;
+            }
             $this->deliver($scanJobId, (string) $url, $secret, $body);
         }
     }
 
-    private function deliver(int $scanJobId, string $url, string $secret, string $body): void
+    private function deliver(int $scanJobId, string $url, #[\SensitiveParameter] string $secret, string $body): void
     {
         // The same for every attempt, so that a receiver can recognize a repeated event.
         $eventId = 'msg_' . bin2hex(random_bytes(16));
@@ -79,6 +123,17 @@ final class NotificationService
             $this->logger->warning('A webhook could not be delivered.', ['scanJobId' => $scanJobId, 'eventId' => $eventId, 'error' => $response['error']]);
         }
 
+        $this->record($scanJobId, $url, $response['success'], [
+            'eventId' => $eventId,
+            'attempts' => $attempt,
+            'httpCode' => $response['status_code'],
+            'error' => $response['error'],
+        ]);
+    }
+
+    /** @param array<string, mixed> $details */
+    private function record(int $scanJobId, string $url, bool $sent, array $details): void
+    {
         $this->pdo->prepare(
             'INSERT INTO notifications (scan_job_id, channel, destination, status, response_payload, created_at)
              VALUES (:scan_job_id, :channel, :destination, :status, :response_payload, datetime(\'now\'))'
@@ -86,13 +141,8 @@ final class NotificationService
             ':scan_job_id' => $scanJobId,
             ':channel' => 'webhook',
             ':destination' => $url,
-            ':status' => $response['success'] ? 'sent' : 'failed',
-            ':response_payload' => json_encode([
-                'eventId' => $eventId,
-                'attempts' => $attempt,
-                'httpCode' => $response['status_code'],
-                'error' => $response['error'],
-            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ':status' => $sent ? 'sent' : 'failed',
+            ':response_payload' => json_encode($details, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ]);
     }
 

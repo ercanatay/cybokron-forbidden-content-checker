@@ -1,0 +1,36 @@
+# Opens pull requests for what is pinned here. How to review them: docs/SECURITY.md, "Pinned dependencies".
+version: 2
+updates:
+  # The digest in the Dockerfile. It changes with every security update of the image.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    ignore:
+      # Another version of PHP is a decision, not an update; the tag 8.3-apache still gets new digests.
+      - dependency-name: php
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+
+  # The commits of the actions, and the comments that name their versions.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # The application needs no packages. This is for the first one that is added.
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build

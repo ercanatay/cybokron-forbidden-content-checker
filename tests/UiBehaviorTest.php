@@ -12,6 +12,9 @@ use ForbiddenChecker\Http\Controllers\UiController;
  */
 final class UiBehaviorTest extends TestCase
 {
+    /** Seconds. Only a browser that hangs needs them. */
+    private const TIMEOUT = 120;
+
     public function run(): void
     {
         $browser = $this->browser();
@@ -43,35 +46,47 @@ final class UiBehaviorTest extends TestCase
             . 'window.fetch = (...args) => new Promise((resolve) => setTimeout(() => resolve(window.fetch(...args)), 20));</script>'
             . '<script src="/public/assets/app.js"></script>'
             . '<script src="/tests/ui-behavior.js"></script></body></html>');
-        file_put_contents($this->tmpDir() . '/ui-router.php', '<?php if ($_SERVER["REQUEST_URI"] !== "/") { return false; }'
+        // The script sends its results when it is done, however long that takes.
+        $results = $this->tmpDir() . '/ui-results.json';
+        file_put_contents($this->tmpDir() . '/ui-router.php', '<?php if ($_SERVER["REQUEST_URI"] === "/results") {'
+            . ' file_put_contents(__DIR__ . "/ui-results.part", file_get_contents("php://input"));'
+            . ' rename(__DIR__ . "/ui-results.part", __DIR__ . "/ui-results.json"); return true; }'
+            . ' if ($_SERVER["REQUEST_URI"] !== "/") { return false; }'
             . ' header(' . var_export('Content-Security-Policy: ' . UiController::contentSecurityPolicy($nonce), true) . ');'
             . ' readfile(__DIR__ . "/ui-behavior.html");');
         $url = $this->startServer($this->tmpDir() . '/ui-router.php', $root) . '/';
 
+        // Real time, not --virtual-time-budget: that clock runs ahead of work the browser has not finished.
+        $log = $this->tmpDir() . '/chrome.log';
         $process = proc_open([
             $browser, '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', '--window-size=1280,900',
-            '--user-data-dir=' . $this->tmpDir() . '/chrome', '--virtual-time-budget=20000', '--dump-dom', $url,
-        ], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
+            '--enable-logging=stderr', '--user-data-dir=' . $this->tmpDir() . '/chrome', $url,
+        ], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', $log, 'w']], $pipes);
         $this->assertTrue(is_resource($process), 'Could not start ' . $browser);
-        stream_set_blocking($pipes[1], false);
-        $dom = '';
-        for ($end = time() + 60; !feof($pipes[1]) && time() < $end;) {
-            $read = [$pipes[1]];
-            $write = $except = null;
-            stream_select($read, $write, $except, 1);
-            $dom .= (string) fread($pipes[1], 65536);
+        $started = microtime(true);
+        while (!is_file($results) && microtime(true) - $started < self::TIMEOUT && proc_get_status($process)['running']) {
+            usleep(20000);
         }
-        fclose($pipes[1]);
-        proc_terminate($process);
-        proc_close($process);
+        $waited = round(microtime(true) - $started, 1);
+        $this->stop($process);
 
-        $found = preg_match('/<script type="application\/json" id="results">(.*?)<\/script>/s', $dom, $match);
-        $this->assertSame(1, $found, 'The browser returned no results.');
-        $results = json_decode($match[1], true);
-        $this->assertTrue(is_array($results) && count($results) >= 25, 'Expected the results of every step.');
-        foreach ($results as $result) {
-            $this->assertTrue($result['passed'], $result['name'] . ' (seen: ' . $result['seen'] . ')');
+        $this->assertTrue(is_file($results), "The browser sent no results within $waited seconds. Its last messages:\n" . substr((string) file_get_contents($log), -3000));
+        $results = json_decode((string) file_get_contents($results), true);
+        foreach ($results as $number => $result) {
+            $this->assertTrue($result['passed'], sprintf('Check %d of %d: %s (seen: %s)', $number + 1, count($results), $result['name'], $result['seen']));
         }
+        $this->assertTrue(count($results) >= 60, 'Only ' . count($results) . ' checks were made.');
+    }
+
+    /** @param resource $process */
+    private function stop($process): void
+    {
+        proc_terminate($process);
+        for ($i = 0; $i < 250 && proc_get_status($process)['running']; $i++) {
+            usleep(20000);
+        }
+        proc_terminate($process, 9);
+        proc_close($process);
     }
 
     private function browser(): ?string

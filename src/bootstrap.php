@@ -87,6 +87,7 @@ function fcc_bootstrap(): array
     $router->add('POST', '/api/v1/scans/{id}/cancel', [$scan, 'cancel']);
     $router->add('GET', '/api/v1/analytics/trends', [$scan, 'trends']);
 
+    $router->add('GET', '/api/v1/reports/{id}.{format}.sig', [$report, 'signature']); // before the next one, which matches it too
     $router->add('GET', '/api/v1/reports/{id}.{format}', [$report, 'download']);
     $router->add('GET', '/api/v1/reports/certificate', [$report, 'certificate']);
 

@@ -10,7 +10,7 @@ Cybokron Forbidden Content Checker keys
 
 Usage:
   php bin/keys.php webhook-secret       Shows the secret that receivers need to check webhooks
-  php bin/keys.php report-certificate   Shows the certificate that others need to check PDF reports
+  php bin/keys.php report-certificate   Shows the certificate that others need to check reports
 
 TEXT;
 

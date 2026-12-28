@@ -15,7 +15,7 @@ final class UiAssetsTest extends TestCase
         $messages = json_decode((string) file_get_contents($root . '/locales/en-US.json'), true);
 
         // t("key", "English text") and msg("key", "English text")
-        $count = preg_match_all('/\b(?:t|msg)\("([a-z0-9_.]+)",\s*("(?:[^"\\\\]|\\\\.)*")/', $script, $calls, PREG_SET_ORDER);
+        $count = preg_match_all('/\b(?:t|msg)\(\s*"([a-z0-9_.]+)",\s*("(?:[^"\\\\]|\\\\.)*")/', $script, $calls, PREG_SET_ORDER);
         $this->assertTrue($count > 100, 'Expected translated texts in app.js.');
         foreach ($calls as [, $key, $literal]) {
             $this->assertSame($messages[$key] ?? null, json_decode($literal), 'Fallback text differs from en-US.json: ' . $key);

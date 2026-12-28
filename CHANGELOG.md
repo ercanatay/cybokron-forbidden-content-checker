@@ -4,6 +4,35 @@ All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.3.3] - 2026-12-28
+
+### Before you upgrade
+
+- Back up the database and `.env`, and restart the worker after the update.
+- Secrets in the table `webhooks` are encrypted at the first start. Version 3.3.2 cannot read them, and neither can the application after a change of `FCC_APP_SECRET`.
+- Programs that read comparisons find some findings in `unverified` that used to be in `resolved`.
+
+### Added
+
+- Comparisons have the list `unverified`: findings of targets that the later scan did not read completely, with `target_status` (`failed`, `partial`, `cancelled`, `not_scanned`) and `error_code`. Trends have `unverified_target_count`. The scan summary points it out.
+- Dependabot proposes updates of the pinned base image, the CI actions and future Composer packages.
+- CSV, JSON and XLSX reports are signed with the key of the PDF reports: header `X-FCC-Report-Signature`, `GET /reports/{id}.{format}.sig`, checked by `php bin/verify-report.php` or OpenSSL.
+
+### Changed
+
+- The interface downloads reports directly instead of opening a new tab.
+
+### Security
+
+- Secrets in the table `webhooks` are encrypted with AES-256-GCM, existing ones at the first start. A webhook whose secret cannot be read is not sent.
+
+### Fixed
+
+- Two simultaneous downloads of the same report could deliver an incomplete file.
+- A failed export showed raw JSON in a new tab. It is a message on the page now, and an ended session leads to the login.
+- 23 wrong or inconsistent translations: gender, agreement, spelling, and terms that were left in English.
+- Findings of a site that could not be read were reported as resolved.
+
 ## [3.3.2] - 2026-12-28
 
 ### Before you upgrade
