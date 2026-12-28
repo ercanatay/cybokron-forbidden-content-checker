@@ -151,7 +151,7 @@ To know:
 ## Docker
 
 - The container runs as `www-data` (33:33) on port 8080 and can write to `storage/` only. It needs no capabilities.
-- On Linux the mounted directory must belong to this user: `sudo chown -R 33:33 storage`. The same is true for volumes of versions up to 3.3.1, whose files belong to root. The container cannot change that itself, because it does not start as root. For a named volume: `docker run --rm -v <volume>:/data alpine chown -R 33:33 /data`.
+- On Linux the mounted directory must belong to this user: `sudo chown -R 33:33 storage`. The same is true for volumes of versions up to 3.3.1, whose files can belong to root. The container cannot change that itself, because it does not start as root. For a named volume: `docker run --rm -v <volume>:/data alpine chown -R 33:33 /data`.
 - Update by building a new image. The built-in updater cannot change the code in the container.
 - The base image is pinned by digest and gets security updates only when the digest in the `Dockerfile` is replaced, see [Pinned dependencies](#pinned-dependencies). Build the image again after that.
 - `bash tests/docker-smoke.sh` builds the image and checks all this.

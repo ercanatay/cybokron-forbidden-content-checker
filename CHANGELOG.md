@@ -4,7 +4,13 @@ All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.3.3] - 2026-12-28
+
+### Before you upgrade
+
+- Back up the database and `.env`, and restart the worker after the update.
+- Secrets in the table `webhooks` are encrypted at the first start. Version 3.3.2 cannot read them, and neither can the application after a change of `FCC_APP_SECRET`.
+- Programs that read comparisons find some findings in `unverified` that used to be in `resolved`.
 
 ### Added
 

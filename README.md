@@ -2,25 +2,21 @@
 
 Cybokron Forbidden Content Checker is a secure, multilingual, WordPress-first scanning platform for detecting forbidden keywords across websites at scale.
 
-Current release: **[v3.3.2](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.2)** (December 28, 2026)
+Current release: **[v3.3.3](https://github.com/ercanatay/cybokron-forbidden-content-checker/releases/tag/v3.3.3)** (December 28, 2026)
 
-Security and accessibility release. Included changes in this release:
-- PDF reports have a standard signature over the whole document, including all findings. Recipients check it with `php bin/verify-report.php` or a PDF reader.
-- Webhooks are signed and pass the SSRF check. Scans connect to ports 80 and 443 only, unless you allow others.
-- Only the creator of a record and administrators can change it. MFA secrets are encrypted in the database.
-- The Docker container runs without root and capabilities. The base image and the CI actions are pinned.
-- Comparisons tell findings that are gone from findings that are only hidden by a rule.
-- The interface says what a scan checks, the phone menu and the keyboard focus behave as expected, and a page without JavaScript explains itself.
+Reliability and security release. Included changes in this release:
+- Findings of a site that could not be read are no longer reported as resolved. Comparisons list them as `unverified`.
+- CSV, JSON and XLSX reports are signed like PDF reports. Recipients check them with `php bin/verify-report.php` or OpenSSL.
+- Secrets in the table `webhooks` are encrypted in the database.
+- A failed export is a message on the page, not JSON in a new tab.
+- Dependabot proposes updates of the pinned base image and CI actions, and 23 translations are corrected.
 
 Upgrade notes:
-- Back up the database and `.env` first. MFA secrets are encrypted at the first start, and version 3.3.1 cannot read them afterwards.
-- Set `FCC_ALLOWED_PORTS` if you scan other ports than 80 and 443.
-- Webhooks need HTTPS and a public address. List receivers in your own network in `FCC_WEBHOOK_INTERNAL_HOSTS`.
-- The PHP extension `zlib` is required. Restart the worker after the update.
-- Docker: the container listens on port 8080 instead of 80. On Linux run `sudo chown -R 33:33 storage`.
-- If you maintain a copy of this repository on GitHub, turn on private vulnerability reporting (Settings, Security), so that problems can be reported confidentially.
+- Back up the database and `.env` first, and restart the worker after the update. No setting has to be changed.
+- If you use the table `webhooks`: its secrets are encrypted at the first start, and version 3.3.2 cannot read them afterwards. Keep your own copy.
+- If a program reads comparisons, let it read `unverified` as well. These findings used to be in `resolved`.
 
-[docs/SECURITY.md](docs/SECURITY.md#upgrading-from-331) has the details. If you come from 3.3.0 or earlier, read the notes for [v3.3.1](#what-is-new-in-v331) as well.
+[docs/SECURITY.md](docs/SECURITY.md#upgrading-from-332) has the details. If you come from an earlier version, read the notes for [v3.3.2](#what-is-new-in-v332) and [v3.3.1](#what-is-new-in-v331) as well.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and [docs/SECURITY.md](docs/SECURITY.md) for safe settings, what is covered and what is not.
 
@@ -30,29 +26,30 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list and [docs/SECURITY.md](docs/S
 
 1. Overview
 2. Screenshots
-3. What Is New in v3.3.2
-4. What Is New in v3.3.1
-5. What Is New in v3.3
-6. What Is New in v3.2
-7. Core Capabilities
-8. Architecture
-9. Requirements
-10. Quick Start
-11. Configuration
-12. Security Model
-13. API Reference
-14. Queue and Worker
-15. Scheduled Scans
-16. Internationalization (10 languages)
-17. Tags
-18. Reporting and Exports
-19. Monitoring and Operations
-20. Automatic Updater
-21. Compatibility and Migration
-22. Testing and CI
-23. Troubleshooting
-24. Changelog and Release Policy
-25. License
+3. What Is New in v3.3.3
+4. What Is New in v3.3.2
+5. What Is New in v3.3.1
+6. What Is New in v3.3
+7. What Is New in v3.2
+8. Core Capabilities
+9. Architecture
+10. Requirements
+11. Quick Start
+12. Configuration
+13. Security Model
+14. API Reference
+15. Queue and Worker
+16. Scheduled Scans
+17. Internationalization (10 languages)
+18. Tags
+19. Reporting and Exports
+20. Monitoring and Operations
+21. Automatic Updater
+22. Compatibility and Migration
+23. Testing and CI
+24. Troubleshooting
+25. Changelog and Release Policy
+26. License
 
 ## Overview
 
@@ -102,6 +99,15 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 
 <img src="docs/screenshots/mobile.png" alt="Findings shown as cards on a phone-width screen" width="390">
 
+## What Is New in v3.3.3
+
+- **Comparisons**: `unverified` next to `resolved`, with `target_status` and `error_code`; `unverified_target_count` in trends; a note in the scan summary
+- **Reports**: detached signature for CSV, JSON and XLSX in the header `X-FCC-Report-Signature` and from `GET /reports/{id}.{format}.sig`; `bin/verify-report.php --signature`
+- **Webhooks**: secrets in the database are encrypted with AES-256-GCM; a webhook whose secret cannot be read is not sent
+- **Interface**: reports are downloaded without a new tab, and errors are explained on the page
+- **Dependencies**: `.github/dependabot.yml` for the base image, the CI actions and Composer, with [review steps](docs/SECURITY.md#pinned-dependencies)
+- **Translations**: corrections in 9 languages
+
 ## What Is New in v3.3.2
 
 - **PDF reports**: standard signature (RSA-3072, SHA-256), all findings attached as JSON, `bin/verify-report.php`, certificate from `bin/keys.php` or `GET /reports/certificate`
@@ -113,6 +119,15 @@ All screenshots use made-up demo data (`example.com` / `demo.test` domains).
 - **Docker and CI**: `www-data` on port 8080, no capabilities, base image pinned by digest, actions pinned to commits, `tests/docker-smoke.sh`
 - **Interface**: note on what a scan checks in 10 languages; the phone menu closes when it is left and with `Esc`; focus is kept after login and logout; screen readers get each message once; explanation when JavaScript is off
 - **Documentation**: [docs/SECURITY.md](docs/SECURITY.md) with threat model, safe settings and accepted risks
+
+Upgrade notes for 3.3.1, see also [docs/SECURITY.md](docs/SECURITY.md#upgrading-from-331):
+
+- Back up the database and `.env` first. MFA secrets are encrypted at the first start, and version 3.3.1 cannot read them afterwards.
+- Set `FCC_ALLOWED_PORTS` if you scan other ports than 80 and 443.
+- Webhooks need HTTPS and a public address. List receivers in your own network in `FCC_WEBHOOK_INTERNAL_HOSTS`.
+- The PHP extension `zlib` is required. Restart the worker after the update.
+- Docker: the container listens on port 8080 instead of 80. On Linux run `sudo chown -R 33:33 storage`.
+- If you maintain a copy of this repository on GitHub, turn on private vulnerability reporting (Settings, Security), so that problems can be reported confidentially.
 
 ## What Is New in v3.3.1
 
@@ -684,7 +699,7 @@ Checks currently included:
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 
-The suite makes 4483 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` or the command `openssl` the checks with these programs are left out.
+The suite makes 4637 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` or the command `openssl` the checks with these programs are left out.
 
 GitHub Actions CI pipeline:
 
