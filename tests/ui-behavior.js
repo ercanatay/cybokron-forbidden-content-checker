@@ -31,12 +31,13 @@
   window.fetch = (url, options = {}) => (options.method === "GET" && answers[url]
     ? Promise.resolve(reply({ success: true, data: answers[url] }))
     : new Promise((resolve) => waiting.push({ url, resolve })));
-  const answer = async (url, body, status, headers) => {
+  // "blob" is given for downloads: Chrome's virtual time runs out while it reads a real one.
+  const answer = async (url, body, status, headers, blob) => {
     const at = waiting.findIndex((request) => request.url === url);
     if (at < 0) {
       throw new Error(`No request to ${url}`);
     }
-    waiting.splice(at, 1)[0].resolve(reply(body, status, headers));
+    waiting.splice(at, 1)[0].resolve(Object.assign(reply(body, status, headers), blob && { blob: async () => blob }));
     await settle();
   };
   const legacyAnswer = {
@@ -112,13 +113,14 @@
 
     // A report is saved under the name the server gives it. An error is a message on this page.
     const report = "/api/v1/reports/2.xlsx";
+    const file = new Blob(["a,b"]);
     const attachment = { "Content-Disposition": 'attachment; filename="scan-2.csv"' };
     el("#export-xlsx").focus();
     el("#export-xlsx").click();
     check("an export waits for the server", el("#export-xlsx").disabled && !el("#export-pdf").disabled);
-    await answer(report, "a,b", 200, attachment);
+    await answer(report, "a,b", 200, attachment, file);
     check("a report is saved", saved.length === 1 && saved[0].name === "scan-2.csv" && saved[0].url.startsWith("blob:"), JSON.stringify(saved));
-    check("a report is saved unchanged", await saved[0]?.blob.text() === "a,b");
+    check("a report is saved unchanged", saved[0]?.blob === file);
     check("the export button is ready again", !el("#export-xlsx").disabled && document.activeElement === el("#export-xlsx") && !el("body > a"), document.activeElement.id);
     for (const [name, key, ...rest] of [
       ["a failed export", "error.report_export_failed", { success: false, error: { code: "report_export_failed", message: "x" } }, 422],
