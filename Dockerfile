@@ -1,5 +1,5 @@
-# Pinned, so that every build uses the same reviewed base. To get its security updates, replace the
-# digest: docker buildx imagetools inspect php:8.3-apache
+# Pinned, so that every build uses the same reviewed base. Dependabot proposes its security updates as
+# a new digest. By hand: docker buildx imagetools inspect php:8.3-apache
 FROM php:8.3-apache@sha256:358bdcd2649e07dd0a5f77e0e2790d55665685c313c138e9d3e9cd8183e3ebdc
 
 # curl, dom, mbstring and pdo_sqlite are part of the base image.

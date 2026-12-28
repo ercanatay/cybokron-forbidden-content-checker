@@ -692,6 +692,8 @@ GitHub Actions CI pipeline:
 - test run via `php tests/run.php`
 - `tests/docker-smoke.sh`: builds the image, starts it and checks that it has no secrets and no root (needs Docker, also runs locally)
 
+Dependabot proposes updates of the base image and the actions every week. [Pinned dependencies](docs/SECURITY.md#pinned-dependencies) says how to review them.
+
 ## Troubleshooting
 
 ### Route not found

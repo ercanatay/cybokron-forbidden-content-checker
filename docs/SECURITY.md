@@ -153,8 +153,19 @@ To know:
 - The container runs as `www-data` (33:33) on port 8080 and can write to `storage/` only. It needs no capabilities.
 - On Linux the mounted directory must belong to this user: `sudo chown -R 33:33 storage`.
 - Update by building a new image. The built-in updater cannot change the code in the container.
-- The base image is pinned by digest and gets security updates only when the digest in the `Dockerfile` is replaced.
+- The base image is pinned by digest and gets security updates only when the digest in the `Dockerfile` is replaced, see [Pinned dependencies](#pinned-dependencies). Build the image again after that.
 - `bash tests/docker-smoke.sh` builds the image and checks all this.
+
+## Pinned dependencies
+
+The base image is pinned by digest and the CI actions by commit, so nothing changes without a review. Dependabot (`.github/dependabot.yml`) looks for updates every week and opens a pull request for each. Nothing is merged automatically.
+
+1. **Digest of the image**: only the 64 hexadecimal digits after `php:8.3-apache@sha256:` may change. Compare them with `docker buildx imagetools inspect php:8.3-apache`; a newer image may already be out.
+2. **CI actions**: the commit must belong to the version in the comment: `git ls-remote https://github.com/actions/checkout 'refs/tags/v4.4.0*'`. If a line ends with `^{}`, that is the commit.
+3. Wait for CI. The job `docker` builds the image and runs `tests/docker-smoke.sh`, and `tests/RepositoryTest.php` refuses anything that is not pinned.
+4. Merge, and build the image again where it runs: `docker compose up --build -d`.
+
+Another version of PHP is not proposed. Change the tag and digest in the `Dockerfile` and `php-version` in `.github/workflows/ci.yml` together. A fork has to enable Dependabot version updates in its settings.
 
 ## Updates
 
