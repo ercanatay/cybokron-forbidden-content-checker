@@ -33,30 +33,19 @@ final class Response
         echo $html;
     }
 
-    public static function file(string $path, string $contentType, string $downloadName): void
+    /** @param array<string, string> $headers */
+    public static function download(string $content, string $contentType, string $downloadName, array $headers = []): void
     {
-        if (!is_file($path)) {
-            self::json([
-                'success' => false,
-                'data' => null,
-                'error' => [
-                    'code' => 'file_not_found',
-                    'message' => 'File not found.',
-                    'locale' => 'en-US',
-                    'traceId' => '',
-                    'details' => [],
-                ],
-                'meta' => [],
-            ], 404);
-            return;
-        }
-
         $safeName = str_replace(['"', "\r", "\n", "\0"], '', $downloadName);
         header('Cache-Control: no-store');
         header('Content-Type: ' . $contentType);
         header('Content-Disposition: attachment; filename="' . $safeName . '"');
-        header('Content-Length: ' . (string) filesize($path));
-        readfile($path);
+        header('Content-Length: ' . strlen($content));
+        foreach ($headers as $key => $value) {
+            header($key . ': ' . $value);
+        }
+
+        echo $content;
     }
 
     /**

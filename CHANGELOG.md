@@ -10,6 +10,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 - Comparisons have the list `unverified`: findings of targets that the later scan did not read completely, with `target_status` (`failed`, `partial`, `cancelled`, `not_scanned`) and `error_code`. Trends have `unverified_target_count`. The scan summary points it out.
 
+- CSV, JSON and XLSX reports are signed with the key of the PDF reports: header `X-FCC-Report-Signature`, `GET /reports/{id}.{format}.sig`, checked by `php bin/verify-report.php` or OpenSSL.
+
 ### Changed
 
 - The interface downloads reports directly instead of opening a new tab.
@@ -20,6 +22,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Two simultaneous downloads of the same report could deliver an incomplete file.
 - A failed export showed raw JSON in a new tab. It is a message on the page now, and an ended session leads to the login.
 - Findings of a site that could not be read were reported as resolved.
 

@@ -10,6 +10,13 @@ use ZipArchive;
 
 final class ReportExporter
 {
+    private const MIME_TYPES = [
+        'csv' => 'text/csv; charset=utf-8',
+        'json' => 'application/json; charset=utf-8',
+        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'pdf' => 'application/pdf',
+    ];
+
     public function __construct(
         private readonly PDO $pdo,
         private readonly string $reportDir,
@@ -24,14 +31,44 @@ final class ReportExporter
     {
         $data = $this->fetchData($scanJobId);
         $format = strtolower($format);
+        if ($format === 'xlsx' && !class_exists(ZipArchive::class)) {
+            $format = 'csv';
+        }
+        if (!isset(self::MIME_TYPES[$format])) {
+            throw new \RuntimeException('Unsupported report format.');
+        }
 
-        return match ($format) {
-            'csv' => $this->toCsv($scanJobId, $data),
-            'json' => $this->toJson($scanJobId, $data),
-            'xlsx' => $this->toXlsx($scanJobId, $data),
-            'pdf' => $this->toSignedPdf($scanJobId, $data),
-            default => throw new \RuntimeException('Unsupported report format.'),
-        };
+        $name = 'scan-' . $scanJobId . '.' . $format;
+        $path = $this->reportDir . '/' . $name;
+        // Written aside: another download of the same report must not read, or sign, half of it.
+        $temporary = $path . '.' . bin2hex(random_bytes(8));
+        try {
+            $stored = match ($format) {
+                'csv' => @file_put_contents($temporary, $this->csv($scanJobId, $data)),
+                'json' => @file_put_contents($temporary, $this->json($data)),
+                'xlsx' => $this->writeXlsx($temporary, $scanJobId, $data),
+                'pdf' => @file_put_contents($temporary, $this->signedPdf($scanJobId, $data)),
+            };
+            if ($stored === false || !@rename($temporary, $path)) {
+                throw new \RuntimeException('Unable to store the report.');
+            }
+        } finally {
+            if (is_file($temporary)) {
+                unlink($temporary);
+            }
+        }
+
+        return ['path' => $path, 'mime' => self::MIME_TYPES[$format], 'name' => $name];
+    }
+
+    /**
+     * Detached signature (CMS, DER) of a CSV, JSON or XLSX report. PDF reports contain their own.
+     *
+     * @param string $content The report as it is handed out
+     */
+    public function sign(string $content): string
+    {
+        return $this->signer->sign($content);
     }
 
     /**
@@ -72,17 +109,10 @@ final class ReportExporter
         return ['job' => $job, 'rows' => $rows, 'suppressed' => $suppressed->fetchAll()];
     }
 
-    /**
-     * @param array<string, mixed> $data
-     * @return array{path: string, mime: string, name: string}
-     */
-    private function toCsv(int $scanJobId, array $data): array
+    /** @param array<string, mixed> $data */
+    private function csv(int $scanJobId, array $data): string
     {
-        $path = $this->reportDir . '/scan-' . $scanJobId . '.csv';
-        $fh = fopen($path, 'wb');
-        if ($fh === false) {
-            throw new \RuntimeException('Unable to create CSV report.');
-        }
+        $fh = fopen('php://temp', 'w+b');
 
         fwrite($fh, "\xEF\xBB\xBF");
         fputcsv($fh, ['scan_job_id', 'target', 'base_url', 'status', 'error_code', 'error_message', 'keyword', 'title', 'url', 'source', 'severity', 'suppressed_matches'], escape: '');
@@ -104,34 +134,16 @@ final class ReportExporter
             ], escape: '');
         }
 
-        fclose($fh);
+        rewind($fh);
 
-        return ['path' => $path, 'mime' => 'text/csv; charset=utf-8', 'name' => 'scan-' . $scanJobId . '.csv'];
+        return (string) stream_get_contents($fh);
     }
 
     /**
      * @param array<string, mixed> $data
-     * @return array{path: string, mime: string, name: string}
      */
-    private function toJson(int $scanJobId, array $data): array
+    private function writeXlsx(string $path, int $scanJobId, array $data): bool
     {
-        $path = $this->reportDir . '/scan-' . $scanJobId . '.json';
-        file_put_contents($path, $this->json($data));
-
-        return ['path' => $path, 'mime' => 'application/json; charset=utf-8', 'name' => 'scan-' . $scanJobId . '.json'];
-    }
-
-    /**
-     * @param array<string, mixed> $data
-     * @return array{path: string, mime: string, name: string}
-     */
-    private function toXlsx(int $scanJobId, array $data): array
-    {
-        if (!class_exists(ZipArchive::class)) {
-            return $this->toCsv($scanJobId, $data);
-        }
-
-        $path = $this->reportDir . '/scan-' . $scanJobId . '.xlsx';
         $zip = new ZipArchive();
         if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             throw new \RuntimeException('Unable to create XLSX report.');
@@ -184,19 +196,17 @@ final class ReportExporter
 </Relationships>');
 
         $zip->addFromString('xl/worksheets/sheet1.xml', $sheetXml);
-        $zip->close();
+        // The same scan makes the same file, so that a signature that is fetched later fits.
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $zip->setMtimeIndex($i, (int) mktime(0, 0, 0, 1, 1, 1980));
+        }
 
-        return ['path' => $path, 'mime' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'name' => 'scan-' . $scanJobId . '.xlsx'];
+        return $zip->close();
     }
 
-    /**
-     * @param array<string, mixed> $data
-     * @return array{path: string, mime: string, name: string}
-     */
-    private function toSignedPdf(int $scanJobId, array $data): array
+    /** @param array<string, mixed> $data */
+    private function signedPdf(int $scanJobId, array $data): string
     {
-        $path = $this->reportDir . '/scan-' . $scanJobId . '.pdf';
-
         $summary = [
             'status' => $data['job']['status'] ?? 'unknown',
             'targets' => (int) ($data['job']['target_count'] ?? 0),
@@ -229,9 +239,7 @@ final class ReportExporter
             'Check it with a PDF reader that supports signatures, or with bin/verify-report.php.',
         ];
 
-        file_put_contents($path, SignedPdf::create($lines, 'scan-' . $scanJobId . '.json', $findings, $this->signer, $time));
-
-        return ['path' => $path, 'mime' => 'application/pdf', 'name' => 'scan-' . $scanJobId . '.pdf'];
+        return SignedPdf::create($lines, 'scan-' . $scanJobId . '.json', $findings, $this->signer, $time);
     }
 
     /** @param array<string, mixed> $data */

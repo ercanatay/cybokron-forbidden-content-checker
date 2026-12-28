@@ -17,7 +17,7 @@ Include the version, the configuration that matters and the steps to reproduce i
 | Viewer or analyst | Change more than their role allows, or records of others | Role and account status read for every request, records changed by their creator and administrators only, audit log |
 | Finder of an API token | Use it for something else, or forever | Scopes, expiry, revocation; tokens cannot create tokens or approve updates |
 | Finder of a database copy | Read secrets | Passwords (Argon2id), tokens and sessions are stored as hashes, MFA secrets and the secrets of webhooks are encrypted |
-| Sender of a forged webhook or report | Pass it off as genuine | Signed webhooks, signed PDF reports |
+| Sender of a forged webhook or report | Pass it off as genuine | Signed webhooks, signed reports |
 | Attacker who moves a release tag | Get other code installed | The approval is bound to the commit |
 
 Not defended against: somebody who can read `.env` or run code as the user of the application, and administrators.
@@ -96,9 +96,14 @@ if (!hash_equals($expected, $_SERVER['HTTP_WEBHOOK_SIGNATURE'] ?? '') || abs(tim
 // A repeated webhook has the same id.
 ```
 
-## Signed PDF reports
+## Signed reports
 
-A PDF report shows the summary and contains all findings as an attached JSON file. The signature covers the whole document, so no number and no finding can be changed, removed or added.
+All reports are signed, so that no number and no finding can be changed, removed or added:
+
+| Format | Where the signature is |
+|---|---|
+| PDF | Inside the document. It covers everything, including all findings, which are attached as a JSON file |
+| CSV, JSON, XLSX | Next to the file: in the header `X-FCC-Report-Signature` of the download (Base64), and as a file from `GET /api/v1/reports/{id}.{format}.sig`. It covers every byte |
 
 The key pair belongs to the installation. It is created with the first report in `keys/report-signing.pem` next to the database. The certificate contains the public key only.
 
@@ -108,16 +113,29 @@ The key pair belongs to the installation. It is created with the first report in
 ```bash
 php bin/verify-report.php scan-42.pdf --key report-certificate.pem
 php bin/verify-report.php scan-42.pdf --key report-certificate.pem --data findings.json
+php bin/verify-report.php scan-42.csv --key report-certificate.pem   # needs scan-42.csv.sig, or --signature <file>
 ```
 
 The exit code is `0` for a genuine report, `1` for a changed or foreign one, and `2` if it could not be checked. The command needs PHP, but no configuration or database.
 
-It is a standard PDF signature, so PDF readers and `pdfsig` can check it as well. They call the issuer unknown, because the certificate is self-signed. Compare its SHA-256 fingerprint with the one you were given. The certificate inside a report proves nothing on its own.
+Both kinds are standard signatures (CMS), so other software can check them as well:
 
+- PDF readers and `pdfsig` check PDF reports. They call the issuer unknown, because the certificate is self-signed. Compare its SHA-256 fingerprint with the one you were given. The certificate inside a report proves nothing on its own.
+- OpenSSL checks the others. It has to say that the verification was successful:
+
+```bash
+openssl cms -verify -binary -inform DER -in scan-42.csv.sig -content scan-42.csv \
+  -nointern -certfile report-certificate.pem -noverify -out /dev/null
+```
+
+To know:
+
+- Get the `.sig` file of CSV, JSON and XLSX reports together with the report. The interface has no button for it: open its address in the browser in which you are logged in, for example `/api/v1/reports/42.csv.sig`. A finished scan always makes the same file, but another version of the application can write it differently.
+- Opening and saving a CSV or XLSX file in a spreadsheet changes it. Check the file as it was downloaded.
+- The signature covers the content, not the file name. Every row and the JSON data name the scan. A CSV or XLSX report without any row is one of a scan that has checked nothing yet.
 - To change the key, move the file away. The next report creates a new one. Keep the old certificate to check older reports.
 - If the key is lost, older reports can still be checked with their certificate. If it is stolen, change it and tell the recipients.
-- PDF reports up to version 3.3.1 have an HMAC that nobody can check. Export them again if you need a signature.
-- CSV, JSON and XLSX reports are not signed.
+- CSV, JSON and XLSX reports up to version 3.3.2 are not signed, and PDF reports up to 3.3.1 have an HMAC that nobody can check. Export them again if you need a signature.
 
 ## What a scan does not find
 

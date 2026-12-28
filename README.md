@@ -179,7 +179,7 @@ Upgrade notes for 3.3.0 and earlier:
 7. Retry with backoff + jitter and per-domain circuit breaker
 8. False-positive suppression rules
 9. Historical scan records and immutable run outputs
-10. CSV/JSON/XLSX exports, and PDF reports with a signature that others can verify
+10. CSV, JSON, XLSX and PDF reports with a signature that others can verify
 11. Signed webhooks and email notifications
 12. Health/readiness/metrics endpoints
 13. Full i18n support for UI and API messages
@@ -219,7 +219,7 @@ bin/
   scheduler.php
   user.php
   keys.php                         # webhook secret, certificate for reports
-  verify-report.php                # checks signed PDF reports
+  verify-report.php                # checks signed reports
 docs/
   SECURITY.md
 tests/
@@ -383,7 +383,7 @@ Accounts that still have the example password of versions up to 3.3.0 cannot log
 - Audit logging for logins, tokens, accounts, updates, scans and all changes of rules and settings
 - MFA secrets and the secrets in the table `webhooks` are encrypted with keys derived from `FCC_APP_SECRET`
 - Webhooks are signed ([Standard Webhooks](https://www.standardwebhooks.com)) and sent to public HTTPS addresses only, unless you name internal ones
-- PDF reports have a signature that others can verify
+- Reports have a signature that others can verify
 
 [docs/SECURITY.md](docs/SECURITY.md) has the threat model, recommended settings, how to check webhooks and reports, accepted risks, and how to report a vulnerability.
 
@@ -434,8 +434,9 @@ Error:
 - `GET /scans/{id}/diff/{baselineId}`: `new` (with `was_suppressed`), `resolved`, `unverified` (the target was not read completely, see `target_status` and `error_code`), `suppressed` (still there, but hidden by a rule) and `unchanged_count`
 - `POST /scans/{id}/cancel`
 - `GET /analytics/trends?period=day|week|month`: scans, matches, hidden matches and `unverified_target_count` (targets that were not read completely)
-- `GET /reports/{id}.{format}` where `format=csv|json|xlsx|pdf`
-- `GET /reports/certificate`: certificate for checking PDF reports (public; `404` before the first PDF report)
+- `GET /reports/{id}.{format}` where `format=csv|json|xlsx|pdf`. All but `pdf` have their signature in the header `X-FCC-Report-Signature`
+- `GET /reports/{id}.{format}.sig`: the same signature as a file (`404` for `pdf`, which contains its own)
+- `GET /reports/certificate`: certificate for checking reports (public; `404` before the first report)
 - `GET /domain-policies`, `POST /domain-policies`, `DELETE /domain-policies/{id}`
 - `GET /suppression-rules`, `POST /suppression-rules`, `POST /suppression-rules/{id}/toggle` (`{"active": false}`)
 - `GET /scan-profiles`, `POST /scan-profiles`
@@ -578,16 +579,17 @@ All formats tell how many matches were hidden by suppression rules; JSON lists t
 
 Report endpoint:
 
-- `GET /api/v1/reports/{scanId}.{format}`
+- `GET /api/v1/reports/{scanId}.{format}`, and `GET /api/v1/reports/{scanId}.{format}.sig` for the signature of CSV, JSON and XLSX reports
 
-Check a PDF report, also on another computer:
+Check a report, also on another computer:
 
 ```bash
 php bin/keys.php report-certificate > report-certificate.pem      # on the server, once
 php bin/verify-report.php scan-42.pdf --key report-certificate.pem
+php bin/verify-report.php scan-42.csv --key report-certificate.pem   # with scan-42.csv.sig next to it
 ```
 
-See [Signed PDF reports](docs/SECURITY.md#signed-pdf-reports).
+See [Signed reports](docs/SECURITY.md#signed-reports).
 
 ## Monitoring and Operations
 
@@ -672,7 +674,7 @@ Checks currently included:
 - `.env` loading and path resolution
 - cron expression evaluation
 - scan, schedule, sitemap and webhook flow against a local fixture site
-- report exports (CSV, JSON, XLSX), PDF signature and its verification
+- report exports (CSV, JSON, XLSX, PDF), their signatures and the verification
 - webhook signature, retries and address check
 - concurrent queue claims and rate limiting
 - HTTP API (authentication, roles, error envelope)
@@ -682,7 +684,7 @@ Checks currently included:
 
 The suite uses temporary files only; it does not touch `storage/` data or `.env`.
 
-The suite makes 4483 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` two assertions are left out.
+The suite makes 4483 assertions with Chrome, Apache and `pdfsig` (Poppler) installed. Without Chrome or Apache the interface or `.htaccess` test is skipped, and the last line says so; without `pdfsig` or the command `openssl` the checks with these programs are left out.
 
 GitHub Actions CI pipeline:
 
