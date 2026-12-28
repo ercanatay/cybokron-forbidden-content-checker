@@ -27,17 +27,21 @@
     "/api/v1/scans/1/results": { results: [] },
   };
 
-  const reply = (body, status = 200, headers = {}) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
+  // The browser reads the body of a real response in its own time, on a slow computer after settle().
+  // These bodies are there at once, so all that follows an answer has happened when settle() returns.
+  const reply = (body, status = 200, headers = {}, blob = null) => {
+    const text = typeof body === "string" ? body : JSON.stringify(body);
+    return Object.assign(new Response(text, { status, headers }), { json: async () => JSON.parse(text), blob: async () => blob });
+  };
   window.fetch = (url, options = {}) => (options.method === "GET" && answers[url]
     ? Promise.resolve(reply({ success: true, data: answers[url] }))
     : new Promise((resolve) => waiting.push({ url, resolve })));
-  // "blob" is given for downloads: Chrome's virtual time runs out while it reads a real one.
   const answer = async (url, body, status, headers, blob) => {
     const at = waiting.findIndex((request) => request.url === url);
     if (at < 0) {
       throw new Error(`No request to ${url}`);
     }
-    waiting.splice(at, 1)[0].resolve(Object.assign(reply(body, status, headers), blob && { blob: async () => blob }));
+    waiting.splice(at, 1)[0].resolve(reply(body, status, headers, blob));
     await settle();
   };
   const legacyAnswer = {
@@ -268,11 +272,10 @@
     check("the page respects its Content-Security-Policy", window.__cspViolations.length === 0, window.__cspViolations.join("; "));
   };
 
-  run().catch((error) => check("script", false, error.stack)).finally(() => {
-    const output = document.createElement("script");
-    output.type = "application/json";
-    output.id = "results";
-    output.textContent = JSON.stringify(results).replace(/</g, "\\u003c");
-    document.body.replaceChildren(output);
+  run().catch((error) => check(`script stopped after "${results.at(-1)?.name}"`, false, error.stack)).finally(() => {
+    // Not with fetch, which is replaced above. The test waits for this request.
+    const request = new XMLHttpRequest();
+    request.open("POST", "/results");
+    request.send(JSON.stringify(results));
   });
 })();
