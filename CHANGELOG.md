@@ -25,6 +25,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 - Two simultaneous downloads of the same report could deliver an incomplete file.
 - A failed export showed raw JSON in a new tab. It is a message on the page now, and an ended session leads to the login.
+- 23 wrong or inconsistent translations: gender, agreement, spelling, and terms that were left in English.
 - Findings of a site that could not be read were reported as resolved.
 
 ## [3.3.2] - 2026-12-28

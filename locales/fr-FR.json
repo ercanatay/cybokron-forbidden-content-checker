@@ -44,7 +44,7 @@
     "stats.failed": "Échecs",
     "report.exports": "Exports",
     "error.unauthorized": "Authentification requise.",
-    "error.forbidden": "Vous n'avez pas l'autorisation.",
+    "error.forbidden": "Vous n'avez pas l'autorisation d'effectuer cette action.",
     "error.csrf_invalid": "Token CSRF invalide ou absent.",
     "error.rate_limited": "Limite de débit dépassée.",
     "error.validation": "Validation échouée.",

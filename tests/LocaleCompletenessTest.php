@@ -29,6 +29,9 @@ final class LocaleCompletenessTest extends TestCase
             $this->assertSame($baseKeys, $keys, 'Locale key mismatch for ' . basename($file));
             $this->assertSame([], array_keys(array_filter($data, static fn (mixed $text): bool => !is_string($text) || trim($text) === '')), 'Empty texts in ' . basename($file));
 
+            // The same label in two forms. One of them once had another grammatical gender.
+            $this->assertSame($data['schedules.targets_placeholder'], $data['scan.targets'], basename($file));
+
             // The name of the product is translated, the brand and the version are not.
             $this->assertTrue(preg_match('/^Cybokron\b.+ v3$/u', $data['app.title']) === 1, basename($file) . ': app.title is ' . $data['app.title']);
         }

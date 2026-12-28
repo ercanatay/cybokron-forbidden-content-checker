@@ -28,7 +28,7 @@
     "scan.started": "Сканирование запущено.",
     "scan.finished": "Сканирование завершено.",
     "scan.no_results": "Результаты не найдены.",
-    "scan.legacy_done": "Legacy запуск завершен.",
+    "scan.legacy_done": "Legacy-запуск завершен.",
     "table.title": "Находки",
     "table.target": "Цель",
     "table.status": "Статус",
