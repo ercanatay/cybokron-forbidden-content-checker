@@ -9,7 +9,6 @@ This project follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Comparisons have the list `unverified`: findings of targets that the later scan did not read completely, with `target_status` (`failed`, `partial`, `cancelled`, `not_scanned`) and `error_code`. Trends have `unverified_target_count`. The scan summary points it out.
-
 - Dependabot proposes updates of the pinned base image, the CI actions and future Composer packages.
 - CSV, JSON and XLSX reports are signed with the key of the PDF reports: header `X-FCC-Report-Signature`, `GET /reports/{id}.{format}.sig`, checked by `php bin/verify-report.php` or OpenSSL.
 

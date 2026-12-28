@@ -151,7 +151,7 @@ To know:
 ## Docker
 
 - The container runs as `www-data` (33:33) on port 8080 and can write to `storage/` only. It needs no capabilities.
-- On Linux the mounted directory must belong to this user: `sudo chown -R 33:33 storage`.
+- On Linux the mounted directory must belong to this user: `sudo chown -R 33:33 storage`. The same is true for volumes of versions up to 3.3.1, whose files belong to root. The container cannot change that itself, because it does not start as root. For a named volume: `docker run --rm -v <volume>:/data alpine chown -R 33:33 /data`.
 - Update by building a new image. The built-in updater cannot change the code in the container.
 - The base image is pinned by digest and gets security updates only when the digest in the `Dockerfile` is replaced, see [Pinned dependencies](#pinned-dependencies). Build the image again after that.
 - `bash tests/docker-smoke.sh` builds the image and checks all this.
@@ -170,7 +170,7 @@ Another version of PHP is not proposed. Change the tag and digest in the `Docker
 ## Updates
 
 - An administrator approves a version. The approval is bound to the commit that the tag had at that time, and nothing else is installed.
-- The updater does not check signatures of tags, and release tags are not signed. It trusts GitHub, the account of the maintainer, and your approval. Tags `v*` are protected on GitHub, so that they cannot be moved or deleted.
+- The updater does not check signatures of tags, and release tags are not signed. It trusts GitHub, the account of the maintainer, and your approval. Tags `v*` are protected on GitHub by the ruleset `Release tags`, so that they cannot be moved or deleted. A copy of the repository needs an own ruleset.
 - To review a version, compare the commits before you approve it. If a tag is signed, `git tag -v vX.Y.Z` checks it.
 
 ## Changing FCC_APP_SECRET
@@ -199,10 +199,12 @@ Another version of PHP is not proposed. Change the tag and digest in the `Docker
 
 ## Accepted risks
 
-- **No signed release tags**, see [Updates](#updates).
+- **No signed release tags.** The ruleset `Release tags` protects them from being moved, and the approval is bound to a commit, see [Updates](#updates).
 - **MFA is optional.** Accounts are created on the command line, so whoever creates them can turn it on.
-- **Shared visibility** within an installation, see [Who may do what](#who-may-do-what).
+- **Shared visibility**: everybody who can log in reads all scans and reports, see [Who may do what](#who-may-do-what).
+- **Storage of old Docker installations** has to be given to the new user by hand, see [Docker](#docker).
 - **`.htaccess` is a second line of defense** for Apache only. Other servers need the right document root.
 - **A new certificate has to be trusted once.** There is no authority behind it.
 - **Passwords inside webhook addresses** are stored as they are, in the tables `webhooks` and `notifications`. Use the secret instead.
 - **Reports stay in `storage/reports/`** until you delete them.
+- **Accessibility is tested in browsers only**: keyboard, focus, live regions and sizes in Chrome, partly in WebKit and Firefox. Nobody has tried it with VoiceOver or another screen reader, or on a real phone. Please report what does not work.
