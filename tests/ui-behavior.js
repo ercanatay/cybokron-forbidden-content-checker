@@ -27,16 +27,16 @@
     "/api/v1/scans/1/results": { results: [] },
   };
 
-  const reply = (body, status = 200) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  const reply = (body, status = 200, headers = {}) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
   window.fetch = (url, options = {}) => (options.method === "GET" && answers[url]
     ? Promise.resolve(reply({ success: true, data: answers[url] }))
     : new Promise((resolve) => waiting.push({ url, resolve })));
-  const answer = async (url, body, status) => {
+  const answer = async (url, body, status, headers) => {
     const at = waiting.findIndex((request) => request.url === url);
     if (at < 0) {
       throw new Error(`No request to ${url}`);
     }
-    waiting.splice(at, 1)[0].resolve(reply(body, status));
+    waiting.splice(at, 1)[0].resolve(reply(body, status, headers));
     await settle();
   };
   const legacyAnswer = {
@@ -54,6 +54,22 @@
       regions.map((region) => region.cloneNode().outerHTML).join()
     );
   };
+
+  // Downloads and new tabs are recorded instead of carried out.
+  const saved = [];
+  const opened = [];
+  const { createObjectURL } = URL;
+  URL.createObjectURL = (blob) => {
+    saved.push({ blob });
+    return createObjectURL.call(URL, blob);
+  };
+  window.open = (url) => opened.push(url);
+  document.addEventListener("click", (event) => {
+    if (event.target.matches("a[download]")) {
+      event.preventDefault();
+      Object.assign(saved.at(-1), { name: event.target.download, url: event.target.href });
+    }
+  });
 
   const run = async () => {
     await settle();
@@ -93,6 +109,30 @@
     el("#startScan").click();
     await answer("/api/v1/scans", { success: true, data: answers["/api/v1/scans/2"] }, 201);
     check("findings of an unread target are called unverified", el("#summary").textContent.includes(messages["stats.unverified"]), el("#summary").textContent);
+
+    // A report is saved under the name the server gives it. An error is a message on this page.
+    const report = "/api/v1/reports/2.xlsx";
+    const attachment = { "Content-Disposition": 'attachment; filename="scan-2.csv"' };
+    el("#export-xlsx").focus();
+    el("#export-xlsx").click();
+    check("an export waits for the server", el("#export-xlsx").disabled && !el("#export-pdf").disabled);
+    await answer(report, "a,b", 200, attachment);
+    check("a report is saved", saved.length === 1 && saved[0].name === "scan-2.csv" && saved[0].url.startsWith("blob:"), JSON.stringify(saved));
+    check("a report is saved unchanged", await saved[0]?.blob.text() === "a,b");
+    check("the export button is ready again", !el("#export-xlsx").disabled && document.activeElement === el("#export-xlsx") && !el("body > a"), document.activeElement.id);
+    for (const [name, key, ...rest] of [
+      ["a failed export", "error.report_export_failed", { success: false, error: { code: "report_export_failed", message: "x" } }, 422],
+      ["a missing permission", "error.forbidden", { success: false, error: { code: "forbidden", message: "x" } }, 403],
+      ["the page of a proxy", "error.unexpected_response", "<h1>Login</h1>", 200],
+    ]) {
+      el("#export-xlsx").click();
+      await answer(report, ...rest);
+      check(`${name} is explained`, notice() === messages[key], notice());
+      checkAnnouncement(name, key, "alert");
+      check(`${name} can be tried again`, !el("#export-xlsx").disabled);
+    }
+    check("an export opens no tab and saves no error", opened.length === 0 && saved.length === 1, opened.join());
+    check("export buttons do not announce a new tab", el("#export-csv").textContent === "CSV", el("#export-csv").textContent);
 
     // While a button waits, its text changes and its height does not.
     const press = (selector, waitingText) => {

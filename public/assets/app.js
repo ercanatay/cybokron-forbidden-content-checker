@@ -237,6 +237,7 @@
     not_found: "error.not_found",
     limit_exceeded: "error.limit_exceeded",
     scan_create_failed: "error.scan_create_failed",
+    report_export_failed: "error.report_export_failed",
     sitemap_discovery_failed: "error.sitemap_failed",
     bulk_import_failed: "error.bulk_import_failed",
     tag_create_failed: "error.validation",
@@ -265,10 +266,14 @@
   /** The request belongs to a session that is over; nothing is left to report. */
   const abandoned = () => Object.assign(new Error("Session ended."), { abandoned: true });
 
-  const api = async (method, path, body, extraHeaders = {}, { session = true } = {}) => {
+  /**
+   * @param {object} options session: whether the answer belongs to the current session;
+   *   file: the answer is a download, returned as { blob, name } instead of the JSON envelope.
+   */
+  const api = async (method, path, body, extraHeaders = {}, { session = true, file = false } = {}) => {
     const epoch = sessionEpoch;
     const headers = {
-      Accept: "application/json",
+      Accept: file ? "*/*" : "application/json",
       ...extraHeaders,
     };
 
@@ -286,19 +291,25 @@
       credentials: "same-origin",
       body: body === undefined ? undefined : JSON.stringify(body),
     }).catch(() => null);
-    const json = await response?.json().catch(() => null);
+    // Without a file name it is something else, like the login page of a proxy.
+    const name = file && response?.ok && /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "")?.[1];
+    const blob = name ? await response.blob().catch(() => null) : null;
+    const json = name ? null : await response?.json().catch(() => null);
 
     if (session && epoch !== sessionEpoch) {
       throw abandoned();
     }
-    if (!response) {
+    if (!response || (name && !blob)) {
       throw networkError();
     }
     if (session && response.status === 401) {
       endSession(msg("error.session_ended", "Your session has ended. Log in again."), "warning");
       throw abandoned();
     }
-    if (!response.ok || !json || json.success !== true) {
+    if (blob) {
+      return { blob, name };
+    }
+    if (file || !response.ok || !json || json.success !== true) {
       const error = json?.error || {};
       const key = SERVER_MESSAGES[error.code];
       throw requestError(
@@ -903,14 +914,33 @@
     }
   };
 
+  /** Saves a report. Fetched here and not opened in a tab, where an error would be shown as JSON. */
+  const downloadReport = async (scanId, format) => {
+    const action = `export-${format}`;
+    setBusy(action, true);
+    try {
+      const { blob, name } = await api("GET", `/reports/${scanId}.${format}`, undefined, {}, { file: true });
+      const url = URL.createObjectURL(blob);
+      const link = create("a", "", undefined, { href: url, download: name, hidden: true });
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000); // some browsers read it later
+    } catch (error) {
+      notifyError(error);
+    } finally {
+      setBusy(action, false);
+    }
+  };
+
   const exportButtons = (scan) => add(
     create("div", "exports", undefined, { id: "exportHost" }),
     create("h3", "", t("report.exports", "Exports")),
     add(create("ul"), ["csv", "json", "xlsx", "pdf"].map((format) => add(create("li"), button(format.toUpperCase(), {
       kind: "secondary",
       id: `export-${format}`,
-      extra: newTabNote(),
-      onClick: () => window.open(`${state.apiBase}/reports/${scan.id}.${format}`, "_blank"),
+      action: `export-${format}`,
+      onClick: () => downloadReport(scan.id, format),
     }))))
   );
 
