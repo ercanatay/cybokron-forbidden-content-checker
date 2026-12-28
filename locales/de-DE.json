@@ -145,6 +145,7 @@
     "stats.before": "Noch kein Scan",
     "stats.before_hint": "Geben Sie Ziele ein und starten Sie einen Scan, um die Zusammenfassung zu sehen.",
     "stats.failed_breakdown": "{failed} fehlgeschlagen, {partial} teilweise, {cancelled} abgebrochen",
+    "stats.unverified": "Einige Ziele wurden nicht vollständig gelesen. Bei Vergleichen gelten ihre früheren Funde als nicht verifiziert, nicht als behoben.",
     "report.pending": "Exporte sind verfügbar, sobald der Scan abgeschlossen ist.",
     "report.new_tab": "öffnet sich in einem neuen Tab",
     "source.wordpress_search": "WordPress-Suche",

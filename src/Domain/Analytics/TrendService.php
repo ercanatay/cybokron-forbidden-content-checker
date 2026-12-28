@@ -13,6 +13,9 @@ final class TrendService
     }
 
     /**
+     * "unverified_target_count" are targets that were not read completely. Fewer matches mean
+     * nothing as long as it goes up.
+     *
      * @return array<int, array<string, mixed>>
      */
     public function trendBy(string $period): array
@@ -30,6 +33,7 @@ final class TrendService
                     SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
                     SUM(CASE WHEN status = 'partial' THEN 1 ELSE 0 END) AS partial_count,
                     SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count,
+                    SUM(CASE WHEN finished_at IS NOT NULL THEN target_count - completed_count ELSE 0 END) AS unverified_target_count,
                     SUM(match_count) AS match_count,
                     SUM(suppressed_count) AS suppressed_count
              FROM scan_jobs

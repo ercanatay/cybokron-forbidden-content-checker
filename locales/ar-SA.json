@@ -145,6 +145,7 @@
     "stats.before": "لا يوجد فحص بعد",
     "stats.before_hint": "أدخل الأهداف وابدأ الفحص لعرض ملخصه.",
     "stats.failed_breakdown": "{failed} فشل، {partial} جزئي، {cancelled} أُلغي",
+    "stats.unverified": "لم تُقرأ بعض الأهداف بالكامل. وفي المقارنات، تُعد نتائجها السابقة غير مؤكدة، وليست محلولة.",
     "report.pending": "يصبح التصدير متاحًا عند انتهاء الفحص.",
     "report.new_tab": "يُفتح في علامة تبويب جديدة",
     "source.wordpress_search": "بحث WordPress",

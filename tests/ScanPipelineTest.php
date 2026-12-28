@@ -36,6 +36,7 @@ final class ScanPipelineTest extends TestCase
         $this->testRegexLimitIsNoCleanResult();
         $this->testSuppressedMatchesAreKept();
         $this->testSuppressedIsNotResolved();
+        $this->testUnreadTargetIsNotResolved();
         $this->testCancellationAndRecovery();
         $this->testOversizedAnswerEndsTheJob();
         $this->testJobIsGivenUpAfterRepeatedInterruptions();
@@ -182,6 +183,54 @@ final class ScanPipelineTest extends TestCase
         $dashboard = $this->app->dashboard()->getSummary();
         $this->assertSame([(int) $sums[1], (int) $sums[1]], [$dashboard['overview']['total_suppressed'], (int) array_sum(array_column($dashboard['daily_activity'], 'total_suppressed'))]);
         $pdo->exec('DELETE FROM suppression_rules');
+    }
+
+    /** Findings of a site that did not answer are not gone; nobody knows. */
+    private function testUnreadTargetIsNotResolved(): void
+    {
+        $scans = $this->app->scan();
+        $pdo = $this->app->pdo();
+        $diff = static function (array $scan, array $baseline) use ($scans): array {
+            $diff = $scans->diffAgainstBaseline((int) $scan['id'], (int) $baseline['id']);
+            return [
+                'new' => array_column($diff['new'], 'title'),
+                'resolved' => array_column($diff['resolved'], 'title'),
+                'unverified' => array_map(static fn (array $match): array => [$match['title'], $match['target'], $match['target_status'], $match['error_code']], $diff['unverified']),
+                'unchanged' => $diff['unchanged_count'],
+            ];
+        };
+        $unverified = static fn (string $target, string $status, ?string $code): array => ['new' => [], 'resolved' => [], 'unverified' => [['BAHİS Siteleri', $target, $status, $code]], 'unchanged' => 0];
+        $trend = static fn (): int => (int) array_sum(array_column($scans->trend('day'), 'unverified_target_count'));
+
+        $before = $this->scan(['keywords' => ['bahis']]);
+        $counted = $trend();
+        file_put_contents($this->tmpDir() . '/blocked', '1');
+        $failed = $this->scan(['targets' => [$this->site . '/'], 'keywords' => ['bahis']]);
+        unlink($this->tmpDir() . '/blocked');
+        $this->assertSame('failed', $failed['status']);
+        $this->assertSame($unverified($this->site, 'failed', 'fetch_failed'), $diff($failed, $before), 'A site that could not be read has resolved nothing.');
+        $this->assertSame($counted + 1, $trend());
+
+        $pdo->exec("INSERT OR REPLACE INTO domain_circuit (domain, failure_count, open_until) VALUES ('127.0.0.1', 3, datetime('now', '+5 minutes'))");
+        $this->assertSame($unverified($this->site, 'cancelled', 'circuit_open'), $diff($this->scan(['keywords' => ['bahis']]), $before));
+        $this->resetCircuit();
+
+        $this->assertSame($unverified($this->site, 'not_scanned', null), $diff($this->scan(['targets' => [str_replace('127.0.0.1', 'localhost', $this->site)], 'keywords' => ['zzz']]), $before), 'Another target says nothing about this one.');
+        $waiting = $scans->createScanJob(1, ['targets' => [$this->site], 'keywords' => ['bahis']]);
+        $this->assertSame($unverified($this->site, 'not_scanned', null), $diff($waiting, $before), 'A scan that has not run has checked nothing.');
+        $pdo->exec('DELETE FROM scan_jobs WHERE id = ' . (int) $waiting['id']);
+
+        // Read completely: gone. Read in part: unknown.
+        $without = $this->scan(['keywords' => ['zzz']]);
+        $this->assertSame(['new' => [], 'resolved' => ['BAHİS Siteleri'], 'unverified' => [], 'unchanged' => 0], $diff($without, $before));
+        $pdo->exec("UPDATE scan_results SET status = 'partial', error_code = 'fetch_failed' WHERE scan_job_id = " . (int) $without['id']);
+        $this->assertSame($unverified($this->site, 'partial', 'fetch_failed'), $diff($without, $before));
+
+        // Found through two targets, of which only one was read again.
+        $second = $this->site . '/?second=1';
+        $both = $this->scan(['targets' => [$second, $this->site], 'keywords' => ['bahis']]);
+        $this->assertSame($unverified($second, 'not_scanned', null), $diff($this->scan(['keywords' => ['zzz']]), $both));
+        $this->assertSame(['new' => [], 'resolved' => [], 'unverified' => [], 'unchanged' => 1], $diff($before, $both), 'It is still there.');
     }
 
     private function testCancellationAndRecovery(): void

@@ -145,6 +145,7 @@
     "stats.before": "Henüz tarama yok",
     "stats.before_hint": "Özetini görmek için hedef girin ve tarama başlatın.",
     "stats.failed_breakdown": "{failed} başarısız, {partial} kısmi, {cancelled} iptal edildi",
+    "stats.unverified": "Bazı hedefler tam olarak okunamadı. Karşılaştırmalarda bu hedeflerin önceki bulguları çözüldü değil, doğrulanamadı sayılır.",
     "report.pending": "Dışa aktarımlar tarama tamamlandığında kullanılabilir.",
     "report.new_tab": "yeni sekmede açılır",
     "source.wordpress_search": "WordPress araması",

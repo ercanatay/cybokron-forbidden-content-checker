@@ -145,6 +145,7 @@
     "stats.before": "No scan yet",
     "stats.before_hint": "Enter targets and start a scan to see its summary.",
     "stats.failed_breakdown": "{failed} failed, {partial} partial, {cancelled} cancelled",
+    "stats.unverified": "Some targets were not read completely. In comparisons, their earlier findings count as unverified, not as resolved.",
     "report.pending": "Exports are available when the scan finishes.",
     "report.new_tab": "opens in a new tab",
     "source.wordpress_search": "WordPress search",

@@ -145,6 +145,7 @@
     "stats.before": "Nog geen scan",
     "stats.before_hint": "Voer doelen in en start een scan om het overzicht te zien.",
     "stats.failed_breakdown": "{failed} mislukt, {partial} gedeeltelijk, {cancelled} geannuleerd",
+    "stats.unverified": "Sommige doelen zijn niet volledig gelezen. Bij vergelijkingen tellen hun eerdere bevindingen als niet geverifieerd, niet als opgelost.",
     "report.pending": "Exports zijn beschikbaar zodra de scan voltooid is.",
     "report.new_tab": "opent in een nieuw tabblad",
     "source.wordpress_search": "WordPress-zoekopdracht",

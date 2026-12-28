@@ -336,15 +336,16 @@ final class ScanService
 
     /**
      * "resolved" findings are gone from the site. Those that are still there, but hidden by a
-     * suppression rule now, are "suppressed". A finding whose rule was removed is "new" again, with
-     * "was_suppressed" set.
+     * suppression rule now, are "suppressed". Nobody knows about those whose target was not read
+     * completely this time: they are "unverified". A finding whose rule was removed is "new" again,
+     * with "was_suppressed" set.
      *
      * @return array<string, mixed>
      */
     public function diffAgainstBaseline(int $scanJobId, int $baselineScanJobId): array
     {
         [$current, $currentHidden] = $this->collectMatchSignatures($scanJobId);
-        [$baseline, $baselineHidden] = $this->collectMatchSignatures($baselineScanJobId);
+        [$baseline, $baselineHidden, $baselineTargets] = $this->collectMatchSignatures($baselineScanJobId);
 
         $new = [];
         foreach (array_diff_key($current, $baseline) as $signature => $match) {
@@ -352,11 +353,26 @@ final class ScanService
         }
         $gone = array_diff_key($baseline, $current);
 
+        $checks = $this->targetChecks($scanJobId);
+        $resolved = $unverified = [];
+        foreach (array_diff_key($gone, $currentHidden) as $signature => $match) {
+            // Several targets can lead to the same finding; one that was not read could still have it.
+            foreach ($baselineTargets[$signature] as $target) {
+                $check = $checks[$this->targetKey($target)] ?? ['target_status' => 'not_scanned', 'error_code' => null];
+                if ($check['target_status'] !== 'completed') {
+                    $unverified[] = ['target' => $target] + $match + $check;
+                    continue 2;
+                }
+            }
+            $resolved[] = $match;
+        }
+
         return [
             'scanJobId' => $scanJobId,
             'baselineScanJobId' => $baselineScanJobId,
             'new' => $new,
-            'resolved' => array_values(array_diff_key($gone, $currentHidden)),
+            'resolved' => $resolved,
+            'unverified' => $unverified,
             'suppressed' => array_values(array_intersect_key($gone, $currentHidden)),
             'unchanged_count' => count(array_intersect_key($current, $baseline)),
         ];
@@ -653,8 +669,33 @@ final class ScanService
     }
 
     /**
-     * @return array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>} Visible and
-     *         suppressed matches. One that is both, e.g. under two titles, counts as visible.
+     * How completely a scan has read its targets.
+     *
+     * @return array<string, array{target_status: string, error_code: string|null}>
+     */
+    private function targetChecks(int $scanJobId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT target, status, error_code FROM scan_results WHERE scan_job_id = :scan_job_id ORDER BY id ASC');
+        $stmt->execute([':scan_job_id' => $scanJobId]);
+
+        $checks = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $checks[$this->targetKey((string) $row['target'])] = ['target_status' => (string) $row['status'], 'error_code' => $row['error_code']];
+        }
+
+        return $checks;
+    }
+
+    /** "example.com" and "https://example.com/" are the same target. */
+    private function targetKey(string $target): string
+    {
+        return $this->urlNormalizer->normalizeInput($target) ?? $target;
+    }
+
+    /**
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>, 2: array<string, array<int, string>>}
+     *         Visible and suppressed matches, and the targets of each. A match that is both, e.g.
+     *         under two titles, counts as visible.
      */
     private function collectMatchSignatures(int $scanJobId): array
     {
@@ -668,6 +709,7 @@ final class ScanService
         $rows = $stmt->fetchAll() ?: [];
 
         $maps = [[], []];
+        $targets = [];
         foreach ($rows as $row) {
             $signature = strtolower((string) $row['keyword']) . '|' . strtolower((string) $row['url']);
             $maps[(int) $row['is_suppressed']][$signature] = [
@@ -677,8 +719,9 @@ final class ScanService
                 'severity' => (int) $row['severity'],
                 'target' => (string) $row['target'],
             ];
+            $targets[$signature][] = (string) $row['target'];
         }
 
-        return [$maps[0], array_diff_key($maps[1], $maps[0])];
+        return [$maps[0], array_diff_key($maps[1], $maps[0]), $targets];
     }
 }

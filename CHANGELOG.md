@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Comparisons have the list `unverified`: findings of targets that the later scan did not read completely, with `target_status` (`failed`, `partial`, `cancelled`, `not_scanned`) and `error_code`. Trends have `unverified_target_count`. The scan summary points it out.
+
+### Fixed
+
+- Findings of a site that could not be read were reported as resolved.
+
 ## [3.3.2] - 2026-12-28
 
 ### Before you upgrade

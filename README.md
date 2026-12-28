@@ -431,9 +431,9 @@ Error:
 - `POST /scans`
 - `GET /scans/{id}`
 - `GET /scans/{id}/results` (`?includeSuppressed=1` lists hidden matches too)
-- `GET /scans/{id}/diff/{baselineId}`: `new` (with `was_suppressed`), `resolved`, `suppressed` (still there, but hidden by a rule) and `unchanged_count`
+- `GET /scans/{id}/diff/{baselineId}`: `new` (with `was_suppressed`), `resolved`, `unverified` (the target was not read completely, see `target_status` and `error_code`), `suppressed` (still there, but hidden by a rule) and `unchanged_count`
 - `POST /scans/{id}/cancel`
-- `GET /analytics/trends?period=day|week|month`
+- `GET /analytics/trends?period=day|week|month`: scans, matches, hidden matches and `unverified_target_count` (targets that were not read completely)
 - `GET /reports/{id}.{format}` where `format=csv|json|xlsx|pdf`
 - `GET /reports/certificate`: certificate for checking PDF reports (public; `404` before the first PDF report)
 - `GET /domain-policies`, `POST /domain-policies`, `DELETE /domain-policies/{id}`

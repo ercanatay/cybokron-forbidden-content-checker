@@ -956,6 +956,10 @@
         [t("stats.completed", "Completed"), formatNumber(count("completed"))],
         [t("stats.failed", "Failed"), [formatNumber(failed), breakdown]],
       ])),
+      // The legacy run is not stored, so there is nothing to compare it with.
+      failed > 0 && !legacy && create("p", "muted small", t(
+        "stats.unverified", "Some targets were not read completely. In comparisons, their earlier findings count as unverified, not as resolved."
+      ), { id: "unverifiedNote" }),
       exportHost
     );
   };

@@ -125,7 +125,8 @@ It is a standard PDF signature, so PDF readers and `pdfsig` can check it as well
 - Pages that need JavaScript or a login are seen as they are delivered to a visitor without either.
 - A site can answer the scanner differently than its visitors.
 - "Exclude Keywords" removes words from the list of keywords before the scan. It does not filter findings; suppression rules do.
-- In a comparison (`/scans/{id}/diff/{baselineId}`) "resolved" means "not found in the later scan". Check the status of that scan: findings of a site that could not be read are listed as resolved too. Findings hidden by a rule are listed as "suppressed". Scans before version 3.3.1 did not store hidden findings.
+- In a comparison (`/scans/{id}/diff/{baselineId}`) "resolved" means that the later scan read the target completely and did not find it again. If the target failed, was read in part, was cancelled or was not part of the later scan, its findings are "unverified". Findings hidden by a rule are "suppressed"; scans before version 3.3.1 did not store them.
+- Compare scans with the same keywords and settings. A finding whose keyword was not searched again is listed as resolved, and a target that failed in the earlier scan shows all its findings as new.
 
 ## Docker
 

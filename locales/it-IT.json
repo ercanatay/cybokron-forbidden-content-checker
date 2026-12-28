@@ -145,6 +145,7 @@
     "stats.before": "Nessuna scansione",
     "stats.before_hint": "Inserisci i target e avvia una scansione per vederne il riepilogo.",
     "stats.failed_breakdown": "falliti: {failed}, parziali: {partial}, annullati: {cancelled}",
+    "stats.unverified": "Alcuni target non sono stati letti completamente. Nei confronti, i loro risultati precedenti sono considerati non verificati, non risolti.",
     "report.pending": "Le esportazioni sono disponibili al termine della scansione.",
     "report.new_tab": "si apre in una nuova scheda",
     "source.wordpress_search": "Ricerca WordPress",

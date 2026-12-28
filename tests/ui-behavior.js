@@ -67,6 +67,7 @@
     await answer("/api/v1/scans", { success: true, data: { scan } }, 201);
     check("hidden matches are mentioned", el("#statsHost").textContent.includes(messages["stats.suppressed"].replace("{count}", "3")), el("#statsHost").textContent);
     check("the findings say what was checked", el("#findings").textContent.includes(messages["table.scope"]), el("#findings").textContent);
+    check("nothing is unverified after a complete scan", !el("#unverifiedNote"));
     check("both runs are open after the scan", !el("#startScan").disabled && !el("#runLegacy").disabled);
 
     el("#runLegacy").click();
@@ -85,6 +86,13 @@
       el("#findings").textContent.includes(messages["error.unexpected_response"]) && !el("#findings").textContent.includes("HTTP 200"),
       el("#findings").textContent
     );
+
+    // A site that did not answer has not resolved its findings.
+    answers["/api/v1/scans/2"] = { scan: { ...scan, id: 2, status: "failed", completed_count: 0, failed_count: 1 } };
+    answers["/api/v1/scans/2/results"] = { results: [{ id: 1, target: "a.example", status: "failed" }] };
+    el("#startScan").click();
+    await answer("/api/v1/scans", { success: true, data: answers["/api/v1/scans/2"] }, 201);
+    check("findings of an unread target are called unverified", el("#summary").textContent.includes(messages["stats.unverified"]), el("#summary").textContent);
 
     // While a button waits, its text changes and its height does not.
     const press = (selector, waitingText) => {
