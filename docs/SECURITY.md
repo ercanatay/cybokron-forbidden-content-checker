@@ -16,7 +16,7 @@ Include the version, the configuration that matters and the steps to reproduce i
 | Website that is scanned | Lead the scanner to internal servers, exhaust its memory, put formulas or scripts into reports | Address check for every request and redirect, connection to the checked address only, allowed ports, size limits, escaped output |
 | Viewer or analyst | Change more than their role allows, or records of others | Role and account status read for every request, records changed by their creator and administrators only, audit log |
 | Finder of an API token | Use it for something else, or forever | Scopes, expiry, revocation; tokens cannot create tokens or approve updates |
-| Finder of a database copy | Read secrets | Passwords (Argon2id), tokens and sessions are stored as hashes, MFA secrets are encrypted |
+| Finder of a database copy | Read secrets | Passwords (Argon2id), tokens and sessions are stored as hashes, MFA secrets and the secrets of webhooks are encrypted |
 | Sender of a forged webhook or report | Pass it off as genuine | Signed webhooks, signed PDF reports |
 | Attacker who moves a release tag | Get other code installed | The approval is bound to the commit |
 
@@ -79,6 +79,8 @@ Webhooks:
 Webhooks are signed as described by [Standard Webhooks](https://www.standardwebhooks.com), which has libraries for many languages. The headers are `webhook-id`, `webhook-timestamp` and `webhook-signature`.
 
 The secret is, in this order, the column `secret` of the table `webhooks`, `FCC_WEBHOOK_SECRET`, or a value derived from `FCC_APP_SECRET`. Show the last two with `php bin/keys.php webhook-secret`. A secret that starts with `whsec_` is Base64, any other is used as it is.
+
+There is no interface for the table. Write the secret into it as it is; the application encrypts it at its next start, which is the next request or cron run. After that nobody can read it back, neither from the database nor from the API or the command line, so keep the copy for the receiver before.
 
 ```php
 $body = file_get_contents('php://input');
@@ -147,7 +149,13 @@ It is a standard PDF signature, so PDF readers and `pdfsig` can check it as well
 - All API tokens stop working.
 - MFA secrets cannot be read any more. Run `php bin/user.php mfa <email> off`, then `on`, for every account that uses MFA. Until then these accounts cannot log in, and the log names the reason.
 - The derived webhook secret changes. Give receivers the new one.
+- Secrets in the table `webhooks` cannot be read any more. Write them into the table again. Until then these webhooks are not sent, and the log names them.
 - Passwords and the key for reports are not affected.
+
+## Upgrading from 3.3.2
+
+- Back up the database and `.env` first. Restart the worker after the update.
+- Secrets in the table `webhooks` are encrypted at the first start. Version 3.3.2 would sign with the encrypted value, so write them into the table again after going back. Backups from before the upgrade still contain the old values.
 
 ## Upgrading from 3.3.1
 
@@ -167,5 +175,5 @@ It is a standard PDF signature, so PDF readers and `pdfsig` can check it as well
 - **Shared visibility** within an installation, see [Who may do what](#who-may-do-what).
 - **`.htaccess` is a second line of defense** for Apache only. Other servers need the right document root.
 - **A new certificate has to be trusted once.** There is no authority behind it.
-- **Secrets in the table `webhooks`** are stored as they are, because there is no interface for them. The same is true for passwords inside webhook addresses.
+- **Passwords inside webhook addresses** are stored as they are, in the tables `webhooks` and `notifications`. Use the secret instead.
 - **Reports stay in `storage/reports/`** until you delete them.

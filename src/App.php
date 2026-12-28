@@ -38,6 +38,7 @@ use ForbiddenChecker\Infrastructure\Security\CsrfTokenManager;
 use ForbiddenChecker\Infrastructure\Security\RateLimiter;
 use ForbiddenChecker\Infrastructure\Security\ReportSigner;
 use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
+use ForbiddenChecker\Infrastructure\Security\SecretBox;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
 use ForbiddenChecker\Infrastructure\Update\CommandRunner;
 use ForbiddenChecker\Infrastructure\Update\GitHubReleaseClient;
@@ -112,6 +113,21 @@ final class App
             (int) $config['request_timeout'],
             $domainPolicy->isAllowed(...)
         );
+        $notificationService = new NotificationService(
+            $this->db->pdo(),
+            $this->logger,
+            new SafeHttpClient(
+                new SsrfGuard((bool) $config['allow_private_network'], internalHosts: $config['webhook_internal_hosts'], requireHttps: true),
+                min(8, (int) $config['request_timeout'])
+            ),
+            (string) $config['webhook_url'],
+            $this->webhookSecret(),
+            new SecretBox((string) $config['app_secret'], 'webhook-secret'),
+            (int) $config['max_retries'],
+            (bool) $config['email_enabled'],
+            (string) $config['email_from']
+        );
+        $notificationService->encryptWebhookSecrets();
         $scanService = new ScanService(
             $this->db->pdo(),
             new Scanner(
@@ -127,19 +143,7 @@ final class App
             $urlNormalizer,
             $domainPolicy,
             $this->queueService,
-            new NotificationService(
-                $this->db->pdo(),
-                $this->logger,
-                new SafeHttpClient(
-                    new SsrfGuard((bool) $config['allow_private_network'], internalHosts: $config['webhook_internal_hosts'], requireHttps: true),
-                    min(8, (int) $config['request_timeout'])
-                ),
-                (string) $config['webhook_url'],
-                $this->webhookSecret(),
-                (int) $config['max_retries'],
-                (bool) $config['email_enabled'],
-                (string) $config['email_from']
-            ),
+            $notificationService,
             new TrendService($this->db->pdo()),
             $this->logger,
             new ScanLimits(

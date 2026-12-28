@@ -14,6 +14,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 - The interface downloads reports directly instead of opening a new tab.
 
+### Security
+
+- Secrets in the table `webhooks` are encrypted with AES-256-GCM, existing ones at the first start. A webhook whose secret cannot be read is not sent.
+
 ### Fixed
 
 - A failed export showed raw JSON in a new tab. It is a message on the page now, and an ended session leads to the login.

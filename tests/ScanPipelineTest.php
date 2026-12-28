@@ -27,7 +27,7 @@ final class ScanPipelineTest extends TestCase
         $this->site = $this->startServer($router, $this->tmpDir());
         $this->app = $this->createApp(true);
 
-        $this->testMfaSecretsAreEncryptedAtStart();
+        $this->testSecretsAreEncryptedAtStart();
         $this->testKeywordMatching();
         $this->testOptionsAndProfiles();
         $this->testPageTargets();
@@ -52,12 +52,14 @@ final class ScanPipelineTest extends TestCase
         $this->testOnlyAllowedPortsAreRequested();
     }
 
-    private function testMfaSecretsAreEncryptedAtStart(): void
+    private function testSecretsAreEncryptedAtStart(): void
     {
         $this->app->pdo()->exec("UPDATE users SET mfa_secret = 'JBSWY3DPEHPK3PXP' WHERE id = 1");
+        $this->app->pdo()->exec("INSERT INTO webhooks (url, secret) VALUES ('https://hooks.example/', 'secret-of-this-receiver')");
         new App($this->app->config());
         $this->assertTrue(str_starts_with((string) $this->app->pdo()->query('SELECT mfa_secret FROM users WHERE id = 1')->fetchAll(\PDO::FETCH_COLUMN)[0], 'enc:v1:'));
-        $this->app->pdo()->exec('UPDATE users SET mfa_secret = NULL');
+        $this->assertTrue(str_starts_with((string) $this->app->pdo()->query('SELECT secret FROM webhooks')->fetchAll(\PDO::FETCH_COLUMN)[0], 'enc:v1:'));
+        $this->app->pdo()->exec('UPDATE users SET mfa_secret = NULL; DELETE FROM webhooks');
     }
 
     private function testKeywordMatching(): void

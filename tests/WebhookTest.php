@@ -11,6 +11,7 @@ use ForbiddenChecker\Infrastructure\Logging\Logger;
 use ForbiddenChecker\Infrastructure\Notification\NotificationService;
 use ForbiddenChecker\Infrastructure\Notification\WebhookSigner;
 use ForbiddenChecker\Infrastructure\Security\SafeHttpClient;
+use ForbiddenChecker\Infrastructure\Security\SecretBox;
 use ForbiddenChecker\Infrastructure\Security\SsrfGuard;
 use ForbiddenChecker\Support\ConfigurationException;
 use PDO;
@@ -51,6 +52,7 @@ final class WebhookTest extends TestCase
 
         $this->testSignature();
         $this->testSecretOfOneWebhook();
+        $this->testStoredSecretsAreEncrypted();
         $this->testRetries();
         $this->testAddressIsChecked();
         $this->testSettings();
@@ -83,6 +85,50 @@ final class WebhookTest extends TestCase
         [$own, $common] = $this->requests();
         $this->assertTrue($this->isSignedWith('secret-of-this-receiver', $own) && !$this->isSignedWith(self::SECRET, $own));
         $this->assertTrue($this->isSignedWith(self::SECRET, $common), 'There is no unsigned webhook.');
+        $this->pdo->exec('DELETE FROM webhooks');
+    }
+
+    private function testStoredSecretsAreEncrypted(): void
+    {
+        $secret = 'secret-of-this-receiver';
+        $insert = $this->pdo->prepare('INSERT INTO webhooks (id, url, secret, is_active) VALUES (?, ?, ?, ?)');
+        foreach ([[1, '/one', $secret, 1], [2, '/two', $secret, 1], [3, '/off', $secret, 0], [4, '/none', null, 1], [5, '/empty', '', 1]] as [$id, $path, $value, $active]) {
+            $insert->execute([$id, $this->base . $path, $value, $active]);
+        }
+        $stored = fn (): array => $this->pdo->query('SELECT id, secret FROM webhooks ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+        $files = fn (): string => implode('', array_map(static fn (string $suffix): string => (string) @file_get_contents($suffix), [$this->tmpDir() . '/webhooks.sqlite', $this->tmpDir() . '/webhooks.sqlite-wal']));
+        $this->assertTrue(str_contains($files(), $secret));
+
+        $this->service()->encryptWebhookSecrets();
+        $sealed = $stored();
+        $this->assertTrue(!str_contains($files(), $secret), 'The old value must not stay in the files.');
+        foreach ([1, 2, 3] as $id) {
+            $this->assertTrue(str_starts_with($sealed[$id], 'enc:v1:'), 'Webhook ' . $id);
+        }
+        $this->assertTrue($sealed[1] !== $sealed[2], 'Equal secrets must not look equal.');
+        $this->assertSame([null, ''], [$sealed[4], $sealed[5]], 'These use the common secret.');
+        $this->service()->encryptWebhookSecrets();
+        $this->assertSame($sealed, $stored(), 'Encrypted once.');
+
+        $this->notify('');
+        $requests = array_column($this->requests(), null, 'path');
+        $this->assertSame(['/empty', '/none', '/one', '/two'], [...array_intersect(['/empty', '/none', '/one', '/two'], array_keys($requests))]);
+        $this->assertTrue($this->isSignedWith($secret, $requests['/one']) && $this->isSignedWith($secret, $requests['/two']), 'The receiver sees no difference.');
+        $this->assertTrue($this->isSignedWith(self::SECRET, $requests['/none']) && $this->isSignedWith(self::SECRET, $requests['/empty']));
+
+        // Changed, copied from another webhook, or encrypted with another FCC_APP_SECRET: nothing
+        // is sent, instead of something that looks forged.
+        $this->pdo->exec('DELETE FROM webhooks WHERE id > 1');
+        $foreign = (new SecretBox('another-secret', 'webhook-secret'))->seal($secret, 'webhook:1');
+        foreach ([$sealed[2], $foreign, 'enc:v1:', substr($sealed[1], 0, -6) . 'AAAAA='] as $broken) {
+            @unlink($this->log);
+            $this->pdo->prepare('UPDATE webhooks SET secret = ?')->execute([$broken]);
+            [$status, $details] = $this->notify('');
+            $this->assertSame(['failed', 0, 'The secret of this webhook cannot be read.'], [$status, $details['attempts'], $details['error']]);
+            $this->assertSame([], $this->requests(), $broken);
+            $log = (string) file_get_contents($this->log);
+            $this->assertTrue(str_contains($log, 'Was FCC_APP_SECRET changed?') && str_contains($log, '"webhookId":1') && !str_contains($log, $this->base) && !str_contains($log, $broken), $log);
+        }
         $this->pdo->exec('DELETE FROM webhooks');
     }
 
@@ -160,12 +206,17 @@ final class WebhookTest extends TestCase
     /** @return array{0: string, 1: array<string, mixed>} Status and details of the last notification */
     private function notify(string $url, int $retries = 0, ?SafeHttpClient $client = null): array
     {
-        $client ??= new SafeHttpClient(new SsrfGuard(true, requireHttps: true), 5);
-        (new NotificationService($this->pdo, new Logger($this->log), $client, $url, self::SECRET, $retries, false, ''))
-            ->notifyScanCompleted(7, ['status' => 'completed', 'site' => 'ş']);
+        $this->service($url, $retries, $client)->notifyScanCompleted(7, ['status' => 'completed', 'site' => 'ş']);
         $row = $this->pdo->query('SELECT status, response_payload FROM notifications ORDER BY id DESC LIMIT 1')->fetchAll()[0];
 
         return [$row['status'], json_decode($row['response_payload'], true)];
+    }
+
+    private function service(string $url = '', int $retries = 0, ?SafeHttpClient $client = null): NotificationService
+    {
+        $client ??= new SafeHttpClient(new SsrfGuard(true, requireHttps: true), 5);
+
+        return new NotificationService($this->pdo, new Logger($this->log), $client, $url, self::SECRET, new SecretBox('test-secret', 'webhook-secret'), $retries, false, '');
     }
 
     /** Checks a request in the way a receiver does. */

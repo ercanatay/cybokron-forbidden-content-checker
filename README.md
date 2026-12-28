@@ -296,7 +296,7 @@ See: `.env.example`
 
 Most important variables:
 
-- `FCC_APP_SECRET`: required, no default; published example values are refused. Changing it invalidates all API tokens and MFA secrets, see [docs/SECURITY.md](docs/SECURITY.md#changing-fcc_app_secret)
+- `FCC_APP_SECRET`: required, no default; published example values are refused. Changing it invalidates all API tokens, MFA secrets and stored webhook secrets, see [docs/SECURITY.md](docs/SECURITY.md#changing-fcc_app_secret)
 - `FCC_DB_PATH`: SQLite path (default `storage/checker.sqlite`)
 - `FCC_LOG_FILE`: log output path
 - `FCC_DEFAULT_LOCALE`: default locale (recommended `en-US`)
@@ -381,7 +381,7 @@ Accounts that still have the example password of versions up to 3.3.0 cannot log
 - Storage readable by its owner only (`0700`/`0600`). Run web server, worker and cron as the same user, or make the database group-writable to keep group access
 - Circuit breaker for unstable or failing domains
 - Audit logging for logins, tokens, accounts, updates, scans and all changes of rules and settings
-- MFA secrets are encrypted with a key derived from `FCC_APP_SECRET`
+- MFA secrets and the secrets in the table `webhooks` are encrypted with keys derived from `FCC_APP_SECRET`
 - Webhooks are signed ([Standard Webhooks](https://www.standardwebhooks.com)) and sent to public HTTPS addresses only, unless you name internal ones
 - PDF reports have a signature that others can verify
 
